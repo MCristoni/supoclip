@@ -364,8 +364,10 @@ def write_ass(path: Path, document: EditDocument, width: int, height: int):
     original_font_px = max(1, round(style.size * width / 1080))
     font_px = max(1, round(style.size * width * caption_transform.scale / 1080))
     placements = []
-    for index in range(0, len(words), style.wordsPerLine):
-        group = words[index:index + style.wordsPerLine]
+    from .media.captions import caption_line_starts
+    line_starts = caption_line_starts(words, style.wordsPerLine)
+    for line, index in enumerate(line_starts):
+        group = words[index:line_starts[line + 1] if line + 1 < len(line_starts) else len(words)]
         placement = document.captionTransforms.get(caption_key(document, group))
         placements.append(None if placement is None else {
             "font_px": max(1, round((placement.size if placement.size is not None else style.size) * width * placement.scale / 1080)),

@@ -5,6 +5,7 @@ from typing import Dict
 from typing import List
 from typing import Optional
 from pathlib import Path
+import threading
 import assemblyai as aai
 from ..config import get_config
 import httpx
@@ -29,6 +30,11 @@ from .ffmpeg import (
     run_ffmpeg_command,
     select_audio_stream_index,
 )
+
+# The worker runs several jobs at once on one cached Whisper model. openai-whisper isn't
+# thread-safe: word alignment registers hooks on the decoder, concurrent runs corrupt each
+# other, and a run that fails mid-alignment leaves its hooks behind for every later call.
+_WHISPER_LOCK = threading.Lock()
 
 
 def _prepare_audio_for_transcription(video_path: Path) -> Path:
@@ -202,7 +208,11 @@ def transcribe_with_whisper(
         model_name,
         whisper_language or "auto",
     )
-    return model.transcribe(str(audio_path), word_timestamps=True, language=whisper_language)
+    with _WHISPER_LOCK:
+        # Drop alignment hooks a failed run may have left on the shared model.
+        for block in model.decoder.blocks:
+            block.cross_attn._forward_hooks.clear()
+        return model.transcribe(str(audio_path), word_timestamps=True, language=whisper_language)
 
 
 def _whisper_result_to_transcript_data(whisper_result: Dict[str, Any]) -> Dict[str, Any]:

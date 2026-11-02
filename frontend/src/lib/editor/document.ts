@@ -247,10 +247,15 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
   return result;
 }
 /** Fixed-size word groups, chunked exactly as the generation renderer does. */
+export const CAPTION_MAX_GAP_SECONDS = 1.0;
 export function captionGroups(words: CaptionWord[], count: number) {
   const groups: CaptionWord[][] = [];
-  for (let i = 0; i < words.length; i += count)
-    groups.push(words.slice(i, i + count));
+  for (const word of words) {
+    const line = groups.at(-1);
+    if (!line || line.length >= count || word.start - line[line.length - 1].end > CAPTION_MAX_GAP_SECONDS)
+      groups.push([word]);
+    else line.push(word);
+  }
   return groups;
 }
 /** A source-continuous run survives a split; repeated footage has its own ID. */

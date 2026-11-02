@@ -377,8 +377,11 @@ def rebased_caption_transforms(document: EditDocument, words: list[dict]) -> dic
     from ..editor_document import caption_key, mapped_words
     mapped = mapped_words(document)
     result = {}
-    for index in range(0, len(mapped), document.captions.wordsPerLine):
-        placement = document.captionTransforms.get(caption_key(document, mapped[index:index + document.captions.wordsPerLine]))
+    from ..media.captions import caption_line_starts
+    line_starts = caption_line_starts(mapped, document.captions.wordsPerLine)
+    for line, index in enumerate(line_starts):
+        stop = line_starts[line + 1] if line + 1 < len(line_starts) else len(mapped)
+        placement = document.captionTransforms.get(caption_key(document, mapped[index:stop]))
         if placement is not None:
             key = json.dumps(["combined", words[index]["id"]], separators=(",", ":"), ensure_ascii=False)
             result[key] = placement.model_dump()

@@ -73,6 +73,22 @@ def caption_text_measurer(font_family: Optional[str], font_px: int):
     return lambda text: metrics.text_width(text, font_px)
 
 
+CAPTION_MAX_GAP_SECONDS = 1.0
+
+
+def caption_line_starts(words, size):
+    """Index where each caption line starts: at most `size` words, and a new line after a pause."""
+    starts = []
+    for index, word in enumerate(words):
+        if (
+            not starts
+            or index - starts[-1] >= size
+            or float(word["start"]) - float(words[index - 1]["end"]) > CAPTION_MAX_GAP_SECONDS
+        ):
+            starts.append(index)
+    return starts
+
+
 def split_caption_chunk(
     widths: List[float], space_width: float, max_width: float
 ) -> List[Tuple[int, int]]:
@@ -622,8 +638,9 @@ def build_assemblyai_ass_subtitles(
 
     word_widths = [display_width(index, word) for index, word in enumerate(relevant_words)]
     chunk_spans: List[Tuple[int, int, float]] = []
-    for chunk_start in range(0, len(relevant_words), chunk_size):
-        chunk_stop = min(len(relevant_words), chunk_start + chunk_size)
+    line_starts = caption_line_starts(relevant_words, chunk_size)
+    for line, chunk_start in enumerate(line_starts):
+        chunk_stop = line_starts[line + 1] if line + 1 < len(line_starts) else len(relevant_words)
         if wrap_lines:
             chunk_spans.append((chunk_start, chunk_stop, 1.0))
             continue
@@ -710,8 +727,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         prefix = line_prefix(chunk_scale)
         entrance_tags = line_entrance(chunk_scale)
         outline_px, shadow_px, box_bord = original_geometry
-        placement = (caption_placements[chunk_start // chunk_size]
-                     if caption_placements and chunk_start // chunk_size < len(caption_placements) else None)
+        line = sum(1 for s in line_starts if s <= chunk_start) - 1
+        placement = (caption_placements[line]
+                     if caption_placements and line < len(caption_placements) else None)
         if placement is not None:
             px = placement["font_px"]
             outline_px = max(base_stroke, round(px * base_stroke / 26)) if has_outline else 0

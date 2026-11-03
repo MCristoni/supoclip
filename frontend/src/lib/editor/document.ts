@@ -1,3 +1,5 @@
+import { randomId } from "@/lib/uuid";
+
 export interface Segment {
   id: string;
   start: number;
@@ -220,7 +222,7 @@ export function trimHook(doc: EditDocument, edge: "start" | "end", seconds: numb
 }
 export const timecode = (time: number) =>
   `${Math.floor(Math.max(0, time) / 60)}:${(Math.max(0, time) % 60).toFixed(2).padStart(5, "0")}`;
-export const uid = () => crypto.randomUUID();
+export const uid = randomId;
 export function outputSize(doc: EditDocument, width: number, height: number) {
   if (doc.framing.aspect === "vertical") return { width: 1080, height: 1920 };
   if (doc.framing.aspect === "square") return { width: 1080, height: 1080 };

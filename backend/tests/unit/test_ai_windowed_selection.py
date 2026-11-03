@@ -224,6 +224,19 @@ async def test_long_transcript_runs_windows_then_reranks(monkeypatch):
     assert scores == sorted(scores, reverse=True)
 
 
+async def test_single_pass_asks_for_the_whole_clip_budget(monkeypatch):
+    agent = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(output=ai.TranscriptAnalysis(
+        most_relevant_segments=[_segment("00:30", "01:00")], summary="One.", key_topics=["topic"],
+    ))))
+    monkeypatch.setattr(ai, "get_transcript_agent", lambda clip_length="auto": agent)
+
+    await ai.get_most_relevant_parts_by_transcript(_transcript(14 * 60))
+
+    prompt = agent.run.await_args.args[0]
+    assert "Choose 5-8 segments total." in prompt
+    assert "one window" not in prompt
+
+
 async def test_window_failures_are_tolerated_when_another_window_succeeds(monkeypatch):
     transcript = _transcript(30 * 60)
     calls = {"count": 0}

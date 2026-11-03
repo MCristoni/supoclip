@@ -61,6 +61,9 @@ ANALYSIS_WINDOW_OVERLAP_SECONDS = 2 * 60
 ANALYSIS_SINGLE_WINDOW_MAX_SECONDS = 15 * 60
 ANALYSIS_WINDOW_CONCURRENCY = _env_number("ANALYSIS_WINDOW_CONCURRENCY", 3)
 ANALYSIS_WINDOW_SEGMENT_TARGET = "3-5"
+# A single-pass source is asked for its whole clip budget plus a few spares, so
+# rejected or weak picks still leave the budget filled.
+SINGLE_PASS_SPARE_SEGMENTS = 3
 # Wall-clock budget for all windows together. Each window additionally keeps
 # its own TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS budget once it starts running.
 ANALYSIS_TOTAL_TIMEOUT_SECONDS = _env_number("ANALYSIS_TOTAL_TIMEOUT_SECONDS", 1800)
@@ -446,7 +449,7 @@ SCORING AND OUTPUT RULES:
 - virality_reasoning and reasoning should cite what is actually present in the chosen span
 - summary and key_topics must also stay grounded in the transcript and should not add outside interpretation
 
-Find the number of compelling segments requested in the task (usually 2-5) that would work well as standalone clips. Quality over quantity: choose fewer stronger segments over filling a quota. Every selected segment must be accurate, self-contained, have proper time ranges, and score high on virality metrics."""
+Find the number of compelling segments requested in the task that would work well as standalone clips. Return at least the lower number whenever the transcript holds that many self-contained moments: candidates are ranked afterwards, so a solid extra pick costs nothing while a missing one leaves the video with fewer clips. Never pad with filler, intros, or fragments to reach it. Every selected segment must be accurate, self-contained, have proper time ranges, and score high on virality metrics."""
 
 def build_transcript_system_prompt(clip_length: str = "auto") -> str:
     bounds = clip_duration(clip_length)
@@ -834,14 +837,21 @@ def build_transcript_analysis_prompt(
     window: tuple[int, int] | None = None,
     performance_context: str | None = None,
     clip_length: str = "auto",
+    clip_budget: int | None = None,
 ) -> str:
     """Build the grounded task prompt for transcript analysis.
 
     ``window`` marks the prompt as one (start, end) slice of a longer source.
     ``performance_context`` is the creator's measured audience history, if any.
+    ``clip_budget`` is how many final clips a single-pass source may get.
     """
     bounds = clip_duration(clip_length)
-    segment_target = ANALYSIS_WINDOW_SEGMENT_TARGET if window else "2-5"
+    if window:
+        segment_target = ANALYSIS_WINDOW_SEGMENT_TARGET
+    elif clip_budget:
+        segment_target = f"{clip_budget}-{clip_budget + SINGLE_PASS_SPARE_SEGMENTS}"
+    else:
+        segment_target = "2-5"
     window_note = ""
     if window:
         window_note = (
@@ -1705,6 +1715,10 @@ async def get_most_relevant_parts_by_transcript(
         transcript_lines = _parse_transcript_lines(transcript)
         transcript_spans = _parse_transcript_spans(transcript)
         windows = split_transcript_into_windows(transcript)
+        source_seconds = max(
+            (line["end_seconds"] for line in transcript_lines), default=0
+        )
+        limit = max_final_clips_for_duration(source_seconds, get_config().max_clips)
 
         if len(windows) == 1:
             result = await _run_transcript_analysis(
@@ -1714,6 +1728,7 @@ async def get_most_relevant_parts_by_transcript(
                     clip_signals=clip_signals,
                     performance_context=performance_context,
                     clip_length=clip_length,
+                    clip_budget=limit,
                 )
             )
             analyses = [result.output]
@@ -1740,10 +1755,6 @@ async def get_most_relevant_parts_by_transcript(
         if len(windows) > 1:
             candidates = await rerank_candidates(candidates, performance_context)
 
-        source_seconds = max(
-            (line["end_seconds"] for line in transcript_lines), default=0
-        )
-        limit = max_final_clips_for_duration(source_seconds, get_config().max_clips)
         # Retain already-ranked alternatives until picture suitability checks
         # finish. No extra model call is needed when a slate is rejected.
         validated_segments = candidates[: min(24, limit * 2) if include_reserve else limit]

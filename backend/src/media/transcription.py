@@ -263,6 +263,8 @@ def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
     """
     try:
         import yt_dlp
+
+        from ..youtube_proxy import cookie_params
     except ImportError:
         logger.error("yt-dlp is required for YouTube caption extraction")
         return None
@@ -290,6 +292,7 @@ def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
             "subtitlesformat": "vtt",
             "skip_download": True,
             "outtmpl": str(temp_dir / video_id),
+            **cookie_params(),
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([video_url])

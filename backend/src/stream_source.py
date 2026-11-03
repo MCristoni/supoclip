@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 from .config import get_config
-from .youtube_proxy import normalize_country, render_proxy_url, sticky_session_id
+from .youtube_proxy import cookie_params, normalize_country, render_proxy_url, sticky_session_id
 from .youtube_source import CachedPiece, assemble_timeline, merge_ranges, ranges_from_segments
 
 logger = logging.getLogger(__name__)
@@ -253,6 +253,8 @@ def _ydl_options(provider, output, *, audio=False, ranges=None, session=None, so
         "outtmpl": str(output), "noplaylist": True, "quiet": True, "no_warnings": True,
         "retries": 1, "fragment_retries": 3, "socket_timeout": socket_timeout,
         "max_filesize": c.youtube_download_max_bytes,
+        # Scoped to YouTube's cookie domains, so Twitch/Kick never see them.
+        **cookie_params(c),
     }
     if provider == "proxy":
         if not c.youtube_proxy_url:

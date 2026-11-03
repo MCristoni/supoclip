@@ -8,6 +8,7 @@ server IP instead of the proxy.
 
 from __future__ import annotations
 
+import io
 import logging
 import math
 import re
@@ -253,6 +254,26 @@ def log_youtube_attempt(
     logger.info(message, *args, extra=extra)
 
 
+def cookie_params(config=None) -> dict[str, Any]:
+    """yt-dlp ``cookiefile`` from ``YOUTUBE_COOKIES_FILE``, or nothing.
+
+    A server IP that YouTube bot-checks ("Sign in to confirm you're not a
+    bot") still gets through with a signed-in session. Each call gets its own
+    in-memory copy: yt-dlp writes cookies back on close, and concurrent jobs
+    must not rewrite (or race on) the mounted file.
+    """
+    path = (getattr(config or get_config(), "youtube_cookies_file", "") or "").strip()
+    # A configured path with no file yet is the normal state until someone exports cookies.
+    if not path or not Path(path).is_file():
+        return {}
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.warning("YOUTUBE_COOKIES_FILE %s is unreadable: %s", path, exc)
+        return {}
+    return {"cookiefile": io.StringIO(text)}
+
+
 def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = None, config=None) -> dict[str, Any]:
     """yt-dlp params that send metadata and media through the proxy.
 
@@ -291,6 +312,7 @@ def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = N
         # yt-dlp needs a JS runtime for YouTube's player challenge. Prefer the
         # deno binary installed in the image; do not pin a player client.
         params["js_runtimes"] = {"deno": {}}
+    params.update(cookie_params(runtime))
     return params
 
 

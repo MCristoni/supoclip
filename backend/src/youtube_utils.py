@@ -23,6 +23,7 @@ from .youtube_proxy import (
     ByteBudget,
     DownloadBudgetExceeded,
     base_proxy_params,
+    cookie_params,
     download_full_with_proxy,
     YouTubeDownloadError,
     log_youtube_attempt,
@@ -97,6 +98,7 @@ class YouTubeDownloader:
             "nocheckcertificate": True,
             "prefer_insecure": False,
             "age_limit": None,
+            **cookie_params(),
         }
 
         return opts
@@ -119,6 +121,7 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
             "Connection": "keep-alive",
         },
         "nocheckcertificate": True,
+        **cookie_params(),
     }
     if proxy_configured():
         # Metadata must leave through the same proxy as the media, or YouTube

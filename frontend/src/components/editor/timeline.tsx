@@ -10,7 +10,9 @@ import {
   Copy,
   Film,
   Gauge,
+  Merge,
   Scissors,
+  SquareSplitHorizontal,
   Trash2,
   Type,
   Volume2,
@@ -18,9 +20,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslations } from "next-intl";
-import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -35,19 +36,22 @@ import {
   mappedWords,
   outputTime,
   MAX_FADE,
+  captionAt,
+  mergeCaptionWithNext,
   placeBrollOnTimeline,
   replaceCaptionGroup,
   retimeCaptionGroup,
   segmentLength,
   sequence,
   speedOf,
+  splitCaptionAt,
   splitSegment,
   timecode,
   uid,
   type EditDocument,
   type EditorState,
 } from "@/lib/editor/document";
-import { Panel, ToolButton } from "./studio-ui";
+import { NumberField, Panel, ToolButton } from "./studio-ui";
 import { Filmstrip } from "./filmstrip";
 import { InlineText } from "./inline-text";
 import { HookTrack } from "./hook-track";
@@ -71,7 +75,14 @@ interface Props {
   addBroll?: (time: number) => void;
   /** Seek for B-roll, which may sit in another segment. */
   seekBroll?: (time: number) => void;
+  /** Horizontal zoom, 1 = the whole edit fits; kept by the workspace for shortcuts. */
+  zoom: number;
+  setZoom: (zoom: number) => void;
+  /** Keys of the chosen shortcut layout, for tooltips. */
+  shortcutHint?: (action: "split" | "setIn" | "setOut") => string[] | undefined;
 }
+
+export const MAX_TIMELINE_ZOOM = 30;
 
 const MIN_SEGMENT = 0.04;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -119,9 +130,11 @@ export function Timeline({
   brollId,
   selectBroll,
   addBroll,
+  zoom,
+  setZoom,
+  shortcutHint,
 }: Props) {
   const t = useTranslations("editor");
-  const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const items = sequence(doc);
@@ -145,14 +158,51 @@ export function Timeline({
   };
   const secondsPerPixel = () => total / (lanes.current?.getBoundingClientRect().width || 1);
 
-  // Keep the playhead in view while zoomed in.
+  // Keep the playhead in view while it moves.
   useEffect(() => {
     const box = scroller.current;
     if (!box || zoom === 1) return;
     const x = (playhead / total) * box.scrollWidth;
     if (x < box.scrollLeft + 40 || x > box.scrollLeft + box.clientWidth - 40)
       box.scrollLeft = Math.max(0, x - box.clientWidth / 3);
-  }, [playhead, total, zoom]);
+    // Zooming keeps its own anchor below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playhead, total]);
+
+  // Zoom keeps the time under the mouse (or, from the keyboard, the playhead) in place.
+  const anchor = useRef<{ time: number; x: number } | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const zoomTo = (next: number, clientX?: number) => {
+    const box = scroller.current;
+    if (box && clientX !== undefined) {
+      const x = clientX - box.getBoundingClientRect().left;
+      anchor.current = { time: ((box.scrollLeft + x) / box.scrollWidth) * total, x };
+    }
+    setZoom(clamp(next, 1, MAX_TIMELINE_ZOOM));
+  };
+  const zoomToRef = useRef(zoomTo);
+  zoomToRef.current = zoomTo;
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!box) return;
+    const at = anchor.current ?? { time: playhead, x: box.clientWidth / 2 };
+    anchor.current = null;
+    box.scrollLeft = Math.max(0, (at.time / total) * box.scrollWidth - at.x);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoom]);
+  // The mouse wheel zooms; Shift+wheel or a sideways swipe still scrolls.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box) return;
+    const wheel = (event: WheelEvent) => {
+      if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      zoomToRef.current(zoomRef.current * Math.pow(1.0018, -event.deltaY), event.clientX);
+    };
+    box.addEventListener("wheel", wheel, { passive: false });
+    return () => box.removeEventListener("wheel", wheel);
+  }, []);
 
   const setRange = (start: number, end: number) =>
     update(
@@ -227,16 +277,38 @@ export function Timeline({
   };
 
   const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
+  // Manual grouping: split the line under the playhead, or join it with the next.
+  const captionHere = captionAt(doc, playhead);
 
-  // Drag a caption line to move it in time, or its edges to stretch it.
-  const captionDrag = useRef<{ document: EditDocument; id: string; start: number; mode: "move" | "start" | "end"; x: number; scale: number; group: string } | null>(null);
-  const beginCaptionDrag = (group: (typeof groups)[number], mode: "move" | "start" | "end", x = 0) => {
-    pause();
-    captionDrag.current = { document: doc, id: group[0].id, start: group[0].start, mode, x, scale: secondsPerPixel(), group: `gesture:${uid()}` };
+  // Drag a caption line to move it in time, or its edges to stretch it. The lane
+  // holds the pointer: a dragged block re-renders at its new place, and capturing
+  // on the block itself would lose the gesture on the first move. A body drag
+  // starts only after a few pixels, so a plain click still edits the text.
+  const captionLane = useRef<HTMLDivElement>(null);
+  const captionDrag = useRef<{ document: EditDocument; id: string; start: number; mode: "move" | "start" | "end"; x: number; scale: number; group: string; active: boolean } | null>(null);
+  const beginCaptionDrag = (e: React.PointerEvent, group: (typeof groups)[number], mode: "move" | "start" | "end") => {
+    captionDrag.current = { document: doc, id: group[0].id, start: group[0].start, mode, x: e.clientX, scale: secondsPerPixel(), group: `gesture:${uid()}`, active: mode !== "move" };
+    if (mode !== "move") {
+      e.preventDefault();
+      e.stopPropagation();
+      pause();
+      captionLane.current?.setPointerCapture(e.pointerId);
+    }
   };
-  const dragCaption = (dx: number) => {
+  const moveCaptionDrag = (e: React.PointerEvent) => {
     const from = captionDrag.current;
     if (!from) return;
+    if (!(e.buttons & 1)) {
+      captionDrag.current = null;
+      return;
+    }
+    const dx = e.clientX - from.x;
+    if (!from.active) {
+      if (Math.abs(dx) <= 3) return;
+      from.active = true;
+      pause();
+      captionLane.current?.setPointerCapture(e.pointerId);
+    }
     update(() => retimeCaptionGroup(from.document, from.id, from.start, from.mode, dx * from.scale, asset.duration), from.group);
   };
   const nudgeCaption = (group: (typeof groups)[number], mode: "start" | "end", seconds: number) => {
@@ -299,7 +371,7 @@ export function Timeline({
       <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-3 pt-2 pb-1">
         <ToolButton
           label={t("timeline.split")}
-          shortcut="S"
+          shortcut={shortcutHint?.("split")}
           size="icon-sm"
           disabled={!canSplit}
           onClick={() => update((d) => splitSegment(d, index, currentTime))}
@@ -381,29 +453,38 @@ export function Timeline({
           <Blend />
         </ToolButton>
         <Separator orientation="vertical" className="mx-1.5 !h-4" />
+        <ToolButton
+          label={t("timeline.splitCaption")}
+          size="icon-sm"
+          disabled={!captionHere || captionHere.length < 2}
+          onClick={() => update((current) => splitCaptionAt(current, playhead))}
+        >
+          <SquareSplitHorizontal />
+        </ToolButton>
+        <ToolButton
+          label={t("timeline.mergeCaption")}
+          size="icon-sm"
+          disabled={!groups.length || groups[groups.length - 1][0].start <= playhead}
+          onClick={() => update((current) => mergeCaptionWithNext(current, playhead))}
+        >
+          <Merge />
+        </ToolButton>
+        <Separator orientation="vertical" className="mx-1.5 !h-4" />
         {(["in", "out"] as const).map((edge) => (
           <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
             {t(`timeline.${edge}`)}
-            <Input
+            <NumberField
               id={`studio-${edge}`}
-              className="h-7 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="h-7 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none tabular-nums focus-visible:ring-2 dark:bg-stone-900"
               aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
-              type="number"
-              min={edge === "in" ? 0 : active.start + MIN_SEGMENT}
-              max={edge === "in" ? active.end - MIN_SEGMENT : asset.duration}
-              step="0.01"
-              value={Number((edge === "in" ? active.start : active.end).toFixed(2))}
-              onChange={(e) =>
-                edge === "in"
-                  ? setRange(Number(e.target.value), active.end)
-                  : setRange(active.start, Number(e.target.value))
-              }
+              value={edge === "in" ? active.start : active.end}
+              onCommit={(value) => (edge === "in" ? setRange(value, active.end) : setRange(active.start, value))}
             />
           </label>
         ))}
         <ToolButton
           label={t("timeline.setIn")}
-          shortcut="I"
+          shortcut={shortcutHint?.("setIn")}
           size="sm"
           className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
           onClick={() => setRange(clamp(currentTime, 0, active.end - MIN_SEGMENT), active.end)}
@@ -412,7 +493,7 @@ export function Timeline({
         </ToolButton>
         <ToolButton
           label={t("timeline.setOut")}
-          shortcut="O"
+          shortcut={shortcutHint?.("setOut")}
           size="sm"
           className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
           onClick={() => setRange(active.start, clamp(currentTime, active.start + MIN_SEGMENT, asset.duration))}
@@ -426,19 +507,19 @@ export function Timeline({
               duration: timecode(total),
             })}
           </span>
-          <ToolButton label={t("timeline.zoomOut")} size="icon-sm" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z / 1.5))}>
+          <ToolButton label={t("timeline.zoomOut")} size="icon-sm" disabled={zoom <= 1} onClick={() => zoomTo(zoom / 1.5)}>
             <ZoomOut />
           </ToolButton>
           <Slider
             aria-label={t("timeline.zoom")}
             className="w-20"
             min={1}
-            max={12}
+            max={MAX_TIMELINE_ZOOM}
             step={0.25}
             value={[zoom]}
-            onValueChange={([value]) => setZoom(value)}
+            onValueChange={([value]) => zoomTo(value)}
           />
-          <ToolButton label={t("timeline.zoomIn")} size="icon-sm" disabled={zoom >= 12} onClick={() => setZoom((z) => Math.min(12, z * 1.5))}>
+          <ToolButton label={t("timeline.zoomIn")} size="icon-sm" disabled={zoom >= MAX_TIMELINE_ZOOM} onClick={() => zoomTo(zoom * 1.5)}>
             <ZoomIn />
           </ToolButton>
         </div>
@@ -588,70 +669,82 @@ export function Timeline({
               duration={asset.duration}
             />
             {hook && <HookTrack doc={doc} pause={pause} seek={seekOut} update={update} onDraft={onTextDraft} secondsPerPixel={secondsPerPixel} />}
-            <div className={cn("relative", TRACK.captions, !doc.captions.enabled && "opacity-40")} {...scrubbing}>
-              {groups.map((group) => {
-                const start = group[0].start,
-                  end = group[group.length - 1].end,
-                  text = group.map((w) => w.text).join(" ");
-                return (
-                  <div
-                    key={`${group[0].id}-${start}`}
-                    className="group/caption absolute inset-y-0"
-                    style={{ left: pct(start), width: pct(Math.max(0.05, end - start)) }}
-                  >
-                    <InlineText
-                      value={text}
-                      label={t("timeline.tracks.captions")}
-                      maxLength={960}
-                      className="absolute inset-0 h-full w-full cursor-grab overflow-hidden rounded-md bg-stone-100 px-1.5 text-left text-[11px] leading-7 text-stone-600 transition-colors hover:bg-stone-200 active:cursor-grabbing dark:bg-stone-800 dark:text-stone-300"
-                      title={`${text} · ${timecode(start)} – ${timecode(end)}`}
-                      onBegin={() => { pause(); seekOut(start + 0.001); }}
-                      onDraft={text => onTextDraft(text === null ? undefined : prepareTextDraft(doc, start, "captions", text))}
-                      onCommit={text => update(current => replaceCaptionGroup(current, group.map(word => word.id), text, asset.duration))}
-                      onMoveStart={() => beginCaptionDrag(group, "move")}
-                      onMove={(dx) => dragCaption(dx)}
+            <div
+              ref={captionLane}
+              className={cn("relative", TRACK.captions, !doc.captions.enabled && "opacity-40")}
+              {...scrubbing}
+              onPointerMove={(e) => {
+                moveCaptionDrag(e);
+                scrubbing.onPointerMove(e);
+              }}
+              onPointerUp={() => {
+                captionDrag.current = null;
+                endScrub();
+              }}
+              onPointerCancel={() => {
+                captionDrag.current = null;
+                endScrub();
+              }}
+              onLostPointerCapture={() => (captionDrag.current = null)}
+            >
+              {(() => {
+                // Stable keys: a block keeps its element while its times change.
+                const seen = new Map<string, number>();
+                return groups.map((group) => {
+                  const start = group[0].start,
+                    end = group[group.length - 1].end,
+                    text = group.map((w) => w.text).join(" "),
+                    occurrence = (seen.get(group[0].id) ?? 0) + 1;
+                  seen.set(group[0].id, occurrence);
+                  return (
+                    <div
+                      key={`${group[0].id}#${occurrence}`}
+                      className="group/caption absolute inset-y-0"
+                      style={{ left: pct(start), width: pct(Math.max(0.05, end - start)) }}
+                      onPointerDown={(e) => beginCaptionDrag(e, group, "move")}
                     >
-                      <span className="block truncate">{text}</span>
-                    </InlineText>
-                    {(["start", "end"] as const).map((edge) => (
-                      <div
-                        key={edge}
-                        role="slider"
-                        tabIndex={0}
-                        aria-label={t(edge === "start" ? "timeline.captionStart" : "timeline.captionEnd", { text })}
-                        aria-orientation="horizontal"
-                        aria-valuemin={0}
-                        aria-valuemax={total}
-                        aria-valuenow={edge === "start" ? start : end}
-                        aria-valuetext={timecode(edge === "start" ? start : end)}
-                        className={cn(
-                          "absolute inset-y-0 z-10 w-2 touch-none cursor-ew-resize rounded-sm opacity-0 outline-none transition-opacity group-hover/caption:opacity-100 hover:bg-foreground/30 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
-                          edge === "start" ? "left-0" : "right-0",
-                        )}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          beginCaptionDrag(group, edge, e.clientX);
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                        }}
-                        onPointerMove={(e) => {
-                          const from = captionDrag.current;
-                          if (from && e.buttons & 1) dragCaption(e.clientX - from.x);
-                        }}
-                        onPointerUp={() => (captionDrag.current = null)}
-                        onPointerCancel={() => (captionDrag.current = null)}
-                        onLostPointerCapture={() => (captionDrag.current = null)}
-                        onKeyDown={(e) => {
-                          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-                          e.preventDefault();
-                          e.stopPropagation();
-                          nudgeCaption(group, edge, (e.key === "ArrowLeft" ? -1 : 1) * CAPTION_NUDGE * (e.shiftKey ? 10 : 1));
-                        }}
-                      />
-                    ))}
-                  </div>
-                );
-              })}
+                      <InlineText
+                        value={text}
+                        label={t("timeline.tracks.captions")}
+                        maxLength={960}
+                        className="absolute inset-0 h-full w-full cursor-grab overflow-hidden rounded-md bg-stone-100 px-1.5 text-left text-[11px] leading-7 text-stone-600 transition-colors hover:bg-stone-200 active:cursor-grabbing dark:bg-stone-800 dark:text-stone-300"
+                        title={`${text} · ${timecode(start)} – ${timecode(end)}`}
+                        onBegin={() => { pause(); seekOut(start + 0.001); }}
+                        onDraft={text => onTextDraft(text === null ? undefined : prepareTextDraft(doc, start, "captions", text))}
+                        onCommit={text => update(current => replaceCaptionGroup(current, group.map(word => word.id), text, asset.duration))}
+                      >
+                        <span className="block truncate">{text}</span>
+                      </InlineText>
+                      {(["start", "end"] as const).map((edge) => (
+                        <div
+                          key={edge}
+                          role="slider"
+                          tabIndex={0}
+                          aria-label={t(edge === "start" ? "timeline.captionStart" : "timeline.captionEnd", { text })}
+                          aria-orientation="horizontal"
+                          aria-valuemin={0}
+                          aria-valuemax={total}
+                          aria-valuenow={edge === "start" ? start : end}
+                          aria-valuetext={timecode(edge === "start" ? start : end)}
+                          className={cn(
+                            "absolute inset-y-0 z-10 flex w-2.5 touch-none cursor-ew-resize items-center justify-center rounded-sm outline-none hover:bg-foreground/25 focus-visible:ring-2 focus-visible:ring-ring",
+                            edge === "start" ? "left-0" : "right-0",
+                          )}
+                          onPointerDown={(e) => beginCaptionDrag(e, group, edge)}
+                          onKeyDown={(e) => {
+                            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            nudgeCaption(group, edge, (e.key === "ArrowLeft" ? -1 : 1) * CAPTION_NUDGE * (e.shiftKey ? 10 : 1));
+                          }}
+                        >
+                          <span className="pointer-events-none h-3 w-0.5 rounded bg-stone-400/70 opacity-0 transition-opacity group-hover/caption:opacity-100 dark:bg-stone-500" />
+                        </div>
+                      ))}
+                    </div>
+                  );
+                });
+              })()}
             </div>
             <div className={cn("relative", TRACK.audio, doc.muted && "opacity-40")} {...scrubbing}>
               {asset.hasAudio &&

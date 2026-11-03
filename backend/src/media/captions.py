@@ -77,15 +77,23 @@ CAPTION_MAX_GAP_SECONDS = 1.0
 
 
 def caption_line_starts(words, size):
-    """Index where each caption line starts: at most `size` words, a new line after a
-    pause, and wherever a word asks for one (each translated line)."""
+    """Index where each caption line starts, mirroring the editor's captionGroups.
+
+    Automatic grouping (``size`` > 0) starts a line after ``size`` words or a pause;
+    manual grouping (``size`` = 0) only at words marked ``lineStart``. A word may
+    also force a break (``break_before``) or forbid one (``join_previous``).
+    """
     starts = []
     for index, word in enumerate(words):
+        automatic = size > 0 and bool(starts) and (
+            index - starts[-1] >= size
+            or float(word["start"]) - float(words[index - 1]["end"]) > CAPTION_MAX_GAP_SECONDS
+        )
         if (
             not starts
-            or index - starts[-1] >= size
             or word.get("break_before")
-            or float(word["start"]) - float(words[index - 1]["end"]) > CAPTION_MAX_GAP_SECONDS
+            or word.get("lineStart")
+            or (automatic and not word.get("join_previous"))
         ):
             starts.append(index)
     return starts
@@ -619,7 +627,9 @@ def build_assemblyai_ass_subtitles(
         if normalize_token(str(word.get("text", ""))) in requested_highlights
     )
 
-    max_words = max(1, int(template.get("max_words_per_line", 4) or 4))
+    # The editor's manual grouping sends 0: lines then follow its own breaks.
+    words_per_line = template.get("max_words_per_line", 4)
+    max_words = 0 if words_per_line == 0 else max(1, int(words_per_line or 4))
     chunk_size = max_words
 
     # Word-count chunks can be far wider than the frame ("5,000 MILLIAMP-HOUR

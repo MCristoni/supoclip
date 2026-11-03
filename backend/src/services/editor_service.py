@@ -432,6 +432,9 @@ def upgrade_document(
     """
     from ..caption_templates import get_template
 
+    from ..editor_document import migrate_caption_translation
+
+    document = migrate_caption_translation(document)
     captions = dict(document.get("captions") or {})
     if not {"template", "karaoke", "uppercase"} <= captions.keys():
         template_id = captions.get("template") or task.get("caption_template") or "default"

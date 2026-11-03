@@ -41,8 +41,12 @@ import {
   captionLineText,
   captionTransform,
   clamp,
+  MANUAL_LINES,
+  ORIGINAL_CAPTIONS,
   mappedWords,
   replaceWords,
+  toAutoLines,
+  toManualLines,
   setCaptionVisualSize,
   textTransform,
   uid,
@@ -52,7 +56,7 @@ import {
   type EditorState,
 } from "@/lib/editor/document";
 import { cn } from "@/lib/utils";
-import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
+import { editorMessage, Field, NumberField, Panel, Range, Section } from "./studio-ui";
 import { BRollPanel } from "./broll-panel";
 import { editorRequest } from "./use-editor";
 export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects";
@@ -303,12 +307,18 @@ export function Inspector({
                 <Label className="text-sm font-normal">{t("captions.wordsPerCaption")}</Label>
                 <Select
                   value={String(doc.captions.wordsPerLine)}
-                  onValueChange={(n) => caption({ wordsPerLine: Number(n) })}
+                  onValueChange={(value) => {
+                    const n = Number(value);
+                    // Manual grouping starts from today's lines; leaving it drops the manual breaks.
+                    if (n === MANUAL_LINES) update(toManualLines);
+                    else if (doc.captions.wordsPerLine === MANUAL_LINES) update((d) => toAutoLines(d, n));
+                    else caption({ wordsPerLine: n });
+                  }}
                 >
                   <SelectTrigger
                     size="sm"
                     aria-label={t("captions.wordsPerCaption")}
-                    className="w-16 tabular-nums"
+                    className="w-24 tabular-nums"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -318,9 +328,13 @@ export function Inspector({
                         {n}
                       </SelectItem>
                     ))}
+                    <SelectItem value={String(MANUAL_LINES)}>{t("captions.manualLines")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
+              {doc.captions.wordsPerLine === MANUAL_LINES && (
+                <p className="text-xs text-muted-foreground">{t("captions.manualHint")}</p>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   size="sm"
@@ -366,7 +380,8 @@ export function Inspector({
                   onClick={async () => {
                     setApplying(true);
                     try {
-                      await applyAll(doc.captions);
+                      // Other clips have neither these manual breaks nor these translations.
+                      await applyAll({ ...doc.captions, wordsPerLine: doc.captions.wordsPerLine || 4, primary: undefined, secondary: undefined });
                     } finally {
                       setApplying(false);
                     }
@@ -554,29 +569,17 @@ export function Inspector({
                         </Button>
                       </span>
                       <div className="col-start-2 col-span-2 flex items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground tabular-nums">
-                        <input
+                        <NumberField
+                          bare
                           aria-label={t("captions.wordStart", { n: i + 1 })}
-                          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                          type="number"
-                          min={0}
-                          max={word.end - 0.01}
-                          step="0.01"
-                          value={Number(word.start.toFixed(2))}
-                          onChange={(e) =>
+                          className="w-14 rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50"
+                          value={word.start}
+                          onCommit={(value) =>
                             update(
                               (d) => ({
                                 ...d,
                                 words: d.words.map((w) =>
-                                  w.id === word.id
-                                    ? {
-                                        ...w,
-                                        start: clamp(
-                                          Number(e.target.value),
-                                          0,
-                                          w.end - 0.01,
-                                        ),
-                                      }
-                                    : w,
+                                  w.id === word.id ? { ...w, start: clamp(value, 0, w.end - 0.01) } : w,
                                 ),
                               }),
                               `timing-${word.id}`,
@@ -584,29 +587,17 @@ export function Inspector({
                           }
                         />
                         <span aria-hidden>→</span>
-                        <input
+                        <NumberField
+                          bare
                           aria-label={t("captions.wordEnd", { n: i + 1 })}
-                          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                          type="number"
-                          min={word.start + 0.01}
-                          max={asset.duration}
-                          step="0.01"
-                          value={Number(word.end.toFixed(2))}
-                          onChange={(e) =>
+                          className="w-14 rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50"
+                          value={word.end}
+                          onCommit={(value) =>
                             update(
                               (d) => ({
                                 ...d,
                                 words: d.words.map((w) =>
-                                  w.id === word.id
-                                    ? {
-                                        ...w,
-                                        end: clamp(
-                                          Number(e.target.value),
-                                          w.start + 0.01,
-                                          asset.duration,
-                                        ),
-                                      }
-                                    : w,
+                                  w.id === word.id ? { ...w, end: clamp(value, w.start + 0.01, asset.duration) } : w,
                                 ),
                               }),
                               `timing-${word.id}`,
@@ -877,10 +868,10 @@ export function Inspector({
   );
 }
 
-/** Target languages, named in English for the model and natively for the list. */
-const TRANSLATION_LANGUAGES = [
+/** Caption languages, named in English for the model and natively for the list. */
+const CAPTION_LANGUAGES = [
   ["Portuguese (Brazil)", "Português (Brasil)"],
-  ["English", "English"],
+  ["English (US)", "English (US)"],
   ["Spanish", "Español"],
   ["French", "Français"],
   ["German", "Deutsch"],
@@ -892,8 +883,12 @@ const TRANSLATION_LANGUAGES = [
   ["Arabic", "العربية"],
   ["Hindi", "हिन्दी"],
 ] as const;
+const NO_SECONDARY = "none";
 
-/** AI translation of the caption lines, with a toggle between original, translated and both. */
+/**
+ * Primary and secondary captions, each the video's own words or an AI translation
+ * made by the local model. Picking a language with missing lines translates them.
+ */
 function TranslationSection({
   doc,
   update,
@@ -906,81 +901,139 @@ function TranslationSection({
   seek: (value: number) => void;
 }) {
   const t = useTranslations("editor");
-  const translation = doc.captionTranslation;
-  const [language, setLanguage] = useState<string>(translation?.language ?? TRANSLATION_LANGUAGES[0][0]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const primary = doc.captions.primary ?? ORIGINAL_CAPTIONS,
+    secondary = doc.captions.secondary ?? null;
   const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
   const sources = new Map(doc.words.map((word) => [word.id, word.start]));
-  const missing = translation ? groups.filter((group) => !translation.lines[captionLineText(group)]).length : groups.length;
-  const translate = async () => {
-    setBusy(true);
+  const languages = [...new Set([primary, secondary])].filter(
+    (language): language is string => !!language && language !== ORIGINAL_CAPTIONS,
+  );
+  const shown = editing && languages.includes(editing) ? editing : languages[0];
+  const missing = (language: string) =>
+    groups.filter((group) => !doc.captionTranslations?.[language]?.[captionLineText(group)]?.trim()).length;
+  const name = (language: string) =>
+    language === ORIGINAL_CAPTIONS
+      ? t("captions.originalLanguage")
+      : (CAPTION_LANGUAGES.find(([value]) => value === language)?.[1] ?? language);
+  const translate = async (language: string) => {
+    setBusy(language);
     try {
-      const data = await editorRequest<{ lines: Record<string, string> }>(`${endpoint}/translate`, "POST", { document: doc, language });
-      update((current) => {
-        const previous = current.captionTranslation;
-        const keep = previous?.language === language ? previous.lines : {};
-        return {
-          ...current,
-          captionTranslation: {
-            language,
-            display: previous && previous.display !== "original" ? previous.display : "translated",
-            lines: { ...keep, ...data.lines },
-          },
-        };
+      const data = await editorRequest<{ lines: Record<string, string> }>(`${endpoint}/translate`, "POST", {
+        document: doc,
+        language,
       });
+      update((current) => ({
+        ...current,
+        captionTranslations: {
+          ...current.captionTranslations,
+          [language]: { ...current.captionTranslations?.[language], ...data.lines },
+        },
+      }));
       toast.success(t("captions.translated", { count: Object.keys(data.lines).length }));
     } catch (e) {
       toast.error(e instanceof Error ? editorMessage(t, e.message) : t("captions.translateFailed"));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
-  const setDisplay = (display: string) =>
-    display && translation && update((current) => ({ ...current, captionTranslation: { ...translation, display: display as typeof translation.display } }));
-  const setLine = (key: string, text: string) =>
-    translation && update(
-      (current) => ({ ...current, captionTranslation: { ...translation, lines: { ...translation.lines, [key]: text } } }),
-      `translation:${key}`,
+  const choose = (role: "primary" | "secondary", value: string) => {
+    const language = value === NO_SECONDARY ? undefined : value;
+    update((current) => ({ ...current, captions: { ...current.captions, [role]: language } }));
+    if (language && language !== ORIGINAL_CAPTIONS && missing(language)) void translate(language);
+  };
+  const setLine = (language: string, key: string, text: string) =>
+    update(
+      (current) => ({
+        ...current,
+        captionTranslations: {
+          ...current.captionTranslations,
+          [language]: { ...current.captionTranslations?.[language], [key]: text },
+        },
+      }),
+      `translation:${language}:${key}`,
     );
+  const removeLanguage = (language: string) =>
+    update((current) => {
+      const translations = { ...current.captionTranslations };
+      delete translations[language];
+      return {
+        ...current,
+        captionTranslations: translations,
+        captions: {
+          ...current.captions,
+          primary: current.captions.primary === language ? undefined : current.captions.primary,
+          secondary: current.captions.secondary === language ? undefined : current.captions.secondary,
+        },
+      };
+    });
+  const picker = (role: "primary" | "secondary") => (
+    <Field label={t(`captions.${role}`)}>
+      <Select
+        value={(role === "primary" ? primary : secondary) ?? NO_SECONDARY}
+        onValueChange={(value) => choose(role, value)}
+      >
+        <SelectTrigger aria-label={t(`captions.${role}`)} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {role === "secondary" && <SelectItem value={NO_SECONDARY}>{t("captions.noSecondary")}</SelectItem>}
+          <SelectItem value={ORIGINAL_CAPTIONS}>{t("captions.originalLanguage")}</SelectItem>
+          {CAPTION_LANGUAGES.map(([value, label]) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
   return (
-    <Section title={t("captions.translateTitle")} description={t("captions.translateDescription")}>
-      <div className="flex gap-2">
-        <Select value={language} onValueChange={setLanguage}>
-          <SelectTrigger aria-label={t("captions.translateLanguage")} className="min-w-0 flex-1">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {TRANSLATION_LANGUAGES.map(([value, name]) => (
-              <SelectItem key={value} value={value}>{name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button size="sm" className="h-9" disabled={busy || !groups.length} onClick={() => void translate()}>
-          <Languages />
-          {busy
-            ? t("captions.translating")
-            : translation?.language === language && missing
-              ? t("captions.translateMissing", { count: missing })
-              : t("captions.translate")}
-        </Button>
+    <Section title={t("captions.languagesTitle")} description={t("captions.languagesDescription")}>
+      <div className="grid grid-cols-2 gap-3">
+        {picker("primary")}
+        {picker("secondary")}
       </div>
-      {translation && (
+      {languages.map((language) => {
+        const count = missing(language);
+        return (
+          <div key={language} className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="min-w-0 truncate">
+              {name(language)} · {t("captions.translationStatus", { done: groups.length - count, total: groups.length })}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 shrink-0"
+              disabled={!!busy || !count}
+              onClick={() => void translate(language)}
+            >
+              <Languages />
+              {busy === language ? t("captions.translating") : t("captions.translate")}
+            </Button>
+          </div>
+        );
+      })}
+      {shown && (
         <>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            className="w-full"
-            value={translation.display}
-            onValueChange={setDisplay}
-            aria-label={t("captions.translateDisplay")}
-          >
-            {(["original", "translated", "bilingual"] as const).map((display) => (
-              <ToggleGroupItem key={display} value={display} className="flex-1 text-xs">
-                {t(`captions.display.${display}`)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          {languages.length > 1 && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              value={shown}
+              onValueChange={(value) => value && setEditing(value)}
+              aria-label={t("captions.editLanguage")}
+            >
+              {languages.map((language) => (
+                <ToggleGroupItem key={language} value={language} className="flex-1 text-xs">
+                  {name(language)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
           <div className="space-y-2" role="list" aria-label={t("captions.translateLines")}>
             {groups.map((group) => {
               const key = captionLineText(group);
@@ -998,21 +1051,16 @@ function TranslationSection({
                     aria-label={t("captions.translationOf", { text: key })}
                     placeholder={t("captions.translationPlaceholder")}
                     maxLength={960}
-                    value={translation.lines[key] ?? ""}
-                    onChange={(e) => setLine(key, e.target.value)}
+                    value={doc.captionTranslations?.[shown]?.[key] ?? ""}
+                    onChange={(e) => setLine(shown, key, e.target.value)}
                   />
                 </div>
               );
             })}
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-foreground"
-            onClick={() => update((current) => ({ ...current, captionTranslation: null }))}
-          >
+          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => removeLanguage(shown)}>
             <Trash2 />
-            {t("captions.translateRemove")}
+            {t("captions.translateRemove", { language: name(shown) })}
           </Button>
         </>
       )}

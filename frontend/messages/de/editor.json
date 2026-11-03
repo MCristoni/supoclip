@@ -37,7 +37,8 @@
   "keys": {
     "space": "Leertaste",
     "shift": "Umschalt",
-    "mod": "Ctrl/⌘"
+    "mod": "Ctrl/⌘",
+    "alt": "Alt"
   },
   "tabs": {
     "captions": "Untertitel",
@@ -100,24 +101,24 @@
     "wordEnd": "Ende von Wort {n}",
     "newWord": "Neu",
     "addWord": "Wort an der Abspielposition hinzufügen",
-    "translateTitle": "KI-Übersetzung",
-    "translateDescription": "Übersetzt die Untertitel mit dem lokalen Modell. Jede Zeile lässt sich unten korrigieren.",
-    "translateLanguage": "Zielsprache",
     "translate": "Übersetzen",
-    "translateMissing": "{count} neue Zeilen übersetzen",
     "translating": "Wird übersetzt…",
     "translated": "{count} Zeilen übersetzt",
     "translateFailed": "Die Untertitel konnten nicht übersetzt werden",
-    "translateDisplay": "Angezeigte Untertitel",
-    "display": {
-      "original": "Original",
-      "translated": "Übersetzt",
-      "bilingual": "Beide"
-    },
     "translateLines": "Übersetzte Zeilen",
     "translationOf": "Übersetzung von „{text}“",
     "translationPlaceholder": "Noch keine Übersetzung",
-    "translateRemove": "Übersetzung entfernen"
+    "translateRemove": "Übersetzung in {language} löschen",
+    "manualLines": "Manuell",
+    "manualHint": "Zeilen mit den Untertitel-Schaltflächen der Zeitleiste teilen und verbinden.",
+    "languagesTitle": "Untertitelsprachen",
+    "languagesDescription": "Haupt- und Zweituntertitel können der Originalton oder eine KI-Übersetzung des lokalen Modells sein.",
+    "primary": "Hauptuntertitel",
+    "secondary": "Zweituntertitel",
+    "originalLanguage": "Original (Videoton)",
+    "noSecondary": "Keine",
+    "translationStatus": "{done} von {total} Zeilen übersetzt",
+    "editLanguage": "Zu bearbeitende Übersetzung"
   },
   "framing": {
     "title": "Bildausschnitt",
@@ -233,7 +234,9 @@
     "addTransition": "In das nächste Segment überblenden",
     "removeTransition": "Überblendung ins nächste Segment entfernen",
     "captionStart": "Beginn von „{text}“",
-    "captionEnd": "Ende von „{text}“"
+    "captionEnd": "Ende von „{text}“",
+    "splitCaption": "Untertitel am Abspielkopf teilen",
+    "mergeCaption": "Untertitel mit dem nächsten verbinden"
   },
   "export": {
     "exported": "Video exportiert",
@@ -339,7 +342,30 @@
     "undo": "Rückgängig",
     "redo": "Wiederholen",
     "save": "Entwurf speichern",
-    "aiPrompt": "KI-Bearbeitung"
+    "aiPrompt": "KI-Bearbeitung",
+    "preset": "Tastenkürzel wie in",
+    "actions": {
+      "playPause": "Abspielen / Pause",
+      "play": "Abspielen",
+      "pause": "Pause",
+      "frameBack": "Vorheriges Bild",
+      "frameForward": "Nächstes Bild",
+      "jumpBack": "Eine Sekunde zurück",
+      "jumpForward": "Eine Sekunde vor",
+      "previousEdit": "Vorheriger Schnitt",
+      "nextEdit": "Nächster Schnitt",
+      "setIn": "In-Punkt setzen",
+      "setOut": "Out-Punkt setzen",
+      "split": "Am Abspielkopf teilen",
+      "deleteSelection": "Ausgewählte B-Roll entfernen",
+      "zoomIn": "Zeitleiste vergrößern",
+      "zoomOut": "Zeitleiste verkleinern",
+      "zoomFit": "Zeitleiste einpassen",
+      "undo": "Rückgängig",
+      "redo": "Wiederholen",
+      "save": "Entwurf speichern",
+      "help": "Tastenkürzel anzeigen"
+    }
   },
   "broll": {
     "lane": "B-Roll",

@@ -41,34 +41,33 @@ import {
 import { downloadBlob } from "@/lib/clip-actions";
 import {
   clamp,
+  editDuration,
+  locate,
   outputTime,
+  sequence,
   splitSegment,
   timecode,
   type CaptionStyle,
 } from "@/lib/editor/document";
+import {
+  bindingKeys,
+  savedPreset,
+  shortcutAction,
+  SHORTCUT_ACTIONS,
+  SHORTCUT_PRESETS,
+  SHORTCUT_STORAGE_KEY,
+  type ShortcutPreset,
+} from "@/lib/editor/shortcuts";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { TextDraft } from "@/lib/editor/render";
 import { editorRequest, useEditor } from "./use-editor";
 import { Preview } from "./preview";
-import { Timeline } from "./timeline";
+import { MAX_TIMELINE_ZOOM, Timeline } from "./timeline";
 import { Inspector, type InspectorTab } from "./inspector";
 import { ExportPanel, readyEditor, type ClipSummary } from "./export-panel";
 import { AIPrompt } from "./ai-prompt";
 import { editorMessage, editorStatus, Keys, Panel, ToolButton } from "./studio-ui";
-
-const SHORTCUTS: [string[], string][] = [
-  [["space"], "shortcuts.playPause"],
-  [["←", "→"], "shortcuts.frames"],
-  [["shift", "←", "→"], "shortcuts.jump"],
-  [["I"], "shortcuts.setIn"],
-  [["O"], "shortcuts.setOut"],
-  [["S"], "shortcuts.split"],
-  [["Delete"], "shortcuts.removeBroll"],
-  [["mod", "J"], "shortcuts.aiPrompt"],
-  [["mod", "Z"], "shortcuts.undo"],
-  [["mod", "shift", "Z"], "shortcuts.redo"],
-  [["mod", "S"], "shortcuts.save"],
-];
 
 // Widgets that own these keys natively; the editor shortcuts must not steal them.
 const WIDGET_KEYS: Record<string, string[]> = {
@@ -110,6 +109,18 @@ export function EditorWorkspace({
   const [selected, setSelected] = useState<string[]>([]),
     [combining, setCombining] = useState(false);
   const [brollId, setBrollId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  // Shortcut layout modelled on a familiar editor; remembered on this device.
+  const [shortcutPreset, setShortcutPreset] = useState<ShortcutPreset>("supoclip");
+  useEffect(() => setShortcutPreset(savedPreset()), []);
+  const chooseShortcuts = (preset: ShortcutPreset) => {
+    setShortcutPreset(preset);
+    try {
+      localStorage.setItem(SHORTCUT_STORAGE_KEY, preset);
+    } catch {}
+  };
+  const presetKeys = (action: (typeof SHORTCUT_ACTIONS)[number]) =>
+    SHORTCUT_PRESETS[shortcutPreset].bindings[action]?.[0];
   const [clipsOpen, setClipsOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const index = doc ? Math.min(segmentIndex, doc.segments.length - 1) : 0;
@@ -218,78 +229,93 @@ export function EditorWorkspace({
         !asset
       )
         return;
-      if (event.metaKey || event.ctrlKey) {
-        if (key === "z") {
-          event.preventDefault();
-          if (event.shiftKey) editor.redo();
-          else editor.undo();
-        }
-        if (key === "y") {
-          event.preventDefault();
-          editor.redo();
-        }
-        if (key === "s") {
-          event.preventDefault();
-          void editor.save().catch(() => {});
-        }
-        return;
-      }
+      const action = shortcutAction(shortcutPreset, event);
+      if (!action) return;
       const segment = doc.segments[index];
-      if (event.code === "Space") {
-        event.preventDefault();
-        document
-          .querySelector<HTMLButtonElement>(
-            videoRef.current?.paused
-              ? `button[aria-label="${CSS.escape(t("preview.play"))}"]`
-              : `button[aria-label="${CSS.escape(t("preview.pause"))}"]`,
-          )
-          ?.click();
-      }
-      if (key === "arrowleft" || key === "arrowright") {
-        event.preventDefault();
+      if (action === "deleteSelection" && !brollId) return;
+      event.preventDefault();
+      const playButton = (label: "preview.play" | "preview.pause") =>
+        document.querySelector<HTMLButtonElement>(`button[aria-label="${CSS.escape(t(label))}"]`);
+      const step = (direction: number, seconds: number) => {
         videoRef.current?.pause();
-        seek(
-          clamp(
-            time +
-              (key === "arrowleft" ? -1 : 1) *
-                (event.shiftKey ? 1 : 1 / asset.fps),
-            0,
-            asset.duration,
-          ),
-        );
+        seek(clamp(time + direction * seconds, 0, asset.duration));
+      };
+      // Previous/next cut on the edit timeline, then back to that segment's source time.
+      const toCut = (direction: number) => {
+        const now = outputTime(doc, index, clamp(time, segment.start, segment.end));
+        const cuts = [...sequence(doc).map((item) => item.start), editDuration(doc)];
+        const cut = direction < 0 ? cuts.filter((c) => c < now - 0.01).at(-1) : cuts.find((c) => c > now + 0.01);
+        if (cut === undefined) return;
+        videoRef.current?.pause();
+        const target = locate(doc, Math.min(cut, editDuration(doc) - 0.001));
+        setSegmentIndex(target.index);
+        seek(target.source);
+      };
+      switch (action) {
+        case "undo":
+          editor.undo();
+          break;
+        case "redo":
+          editor.redo();
+          break;
+        case "save":
+          void editor.save().catch(() => {});
+          break;
+        case "playPause":
+          playButton(videoRef.current?.paused ? "preview.play" : "preview.pause")?.click();
+          break;
+        case "play":
+          if (videoRef.current?.paused) playButton("preview.play")?.click();
+          break;
+        case "pause":
+          videoRef.current?.pause();
+          break;
+        case "frameBack":
+        case "frameForward":
+          step(action === "frameBack" ? -1 : 1, 1 / asset.fps);
+          break;
+        case "jumpBack":
+        case "jumpForward":
+          step(action === "jumpBack" ? -1 : 1, 1);
+          break;
+        case "previousEdit":
+        case "nextEdit":
+          toCut(action === "previousEdit" ? -1 : 1);
+          break;
+        case "setIn":
+          editor.update((d) => ({
+            ...d,
+            segments: d.segments.map((s, i) => (i === index ? { ...s, start: clamp(time, 0, segment.end - 0.04) } : s)),
+          }));
+          break;
+        case "setOut":
+          editor.update((d) => ({
+            ...d,
+            segments: d.segments.map((s, i) =>
+              i === index ? { ...s, end: clamp(time, segment.start + 0.04, asset.duration) } : s,
+            ),
+          }));
+          break;
+        case "split":
+          editor.update((d) => splitSegment(d, index, time));
+          break;
+        case "deleteSelection":
+          editor.update((d) => ({ ...d, broll: (d.broll ?? []).filter((b) => b.id !== brollId) }));
+          setBrollId(null);
+          break;
+        case "zoomIn":
+          setZoom((z) => Math.min(MAX_TIMELINE_ZOOM, z * 1.5));
+          break;
+        case "zoomOut":
+          setZoom((z) => Math.max(1, z / 1.5));
+          break;
+        case "zoomFit":
+          setZoom(1);
+          break;
+        case "help":
+          setHelpOpen(true);
+          break;
       }
-      if (key === "i") {
-        event.preventDefault();
-        editor.update((d) => ({
-          ...d,
-          segments: d.segments.map((s, i) =>
-            i === index
-              ? { ...s, start: clamp(time, 0, segment.end - 0.04) }
-              : s,
-          ),
-        }));
-      }
-      if (key === "o") {
-        event.preventDefault();
-        editor.update((d) => ({
-          ...d,
-          segments: d.segments.map((s, i) =>
-            i === index
-              ? { ...s, end: clamp(time, segment.start + 0.04, asset.duration) }
-              : s,
-          ),
-        }));
-      }
-      if (key === "s") {
-        event.preventDefault();
-        editor.update((d) => splitSegment(d, index, time));
-      }
-      if ((key === "delete" || key === "backspace") && brollId) {
-        event.preventDefault();
-        editor.update((d) => ({ ...d, broll: (d.broll ?? []).filter((b) => b.id !== brollId) }));
-        setBrollId(null);
-      }
-      if (key === "?") setHelpOpen(true);
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
@@ -305,12 +331,17 @@ export function EditorWorkspace({
     exportOpen,
     restoreOpen,
     reloadOpen,
+    shortcutPreset,
     t,
   ]);
   const saved = editor.status === "All changes saved",
     saving = editor.status === "Saving…";
   const shortcutKey = (key: string) =>
-    key === "space" ? t("keys.space") : key === "shift" ? t("keys.shift") : key === "mod" ? t("keys.mod") : key;
+    key === "space" ? t("keys.space") : key === "shift" ? t("keys.shift") : key === "mod" ? t("keys.mod") : key === "alt" ? t("keys.alt") : key;
+  const hint = (action: (typeof SHORTCUT_ACTIONS)[number]) => {
+    const binding = presetKeys(action);
+    return binding ? bindingKeys(binding).map(shortcutKey) : undefined;
+  };
   return (
     // data-editor-studio hides the app's floating feedback button, which would cover the timeline.
     <div data-editor-studio="" className="flex min-h-dvh flex-col bg-stone-100 lg:h-dvh lg:overflow-hidden dark:bg-stone-950">
@@ -433,7 +464,7 @@ export function EditorWorkspace({
         <div className="flex items-center">
           <ToolButton
             label={t("workspace.undo")}
-            shortcut={[t("keys.mod"), "Z"]}
+            shortcut={hint("undo")}
             disabled={!editor.canUndo}
             onClick={editor.undo}
           >
@@ -441,7 +472,7 @@ export function EditorWorkspace({
           </ToolButton>
           <ToolButton
             label={t("workspace.redo")}
-            shortcut={[t("keys.mod"), t("keys.shift"), "Z"]}
+            shortcut={hint("redo")}
             disabled={!editor.canRedo}
             onClick={editor.redo}
           >
@@ -449,11 +480,23 @@ export function EditorWorkspace({
           </ToolButton>
           <ToolButton
             label={t("workspace.shortcuts")}
-            shortcut="?"
+            shortcut={hint("help")}
             onClick={() => setHelpOpen(true)}
           >
             <Keyboard />
           </ToolButton>
+          <Select value={shortcutPreset} onValueChange={(value) => chooseShortcuts(value as ShortcutPreset)}>
+            <SelectTrigger size="sm" aria-label={t("shortcuts.preset")} title={t("shortcuts.preset")} className="h-8 w-auto max-w-40 gap-1 border-0 bg-transparent px-2 text-xs shadow-none max-md:hidden">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              {Object.entries(SHORTCUT_PRESETS).map(([id, preset]) => (
+                <SelectItem key={id} value={id}>
+                  {preset.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" aria-label={t("workspace.more")}>
@@ -632,6 +675,9 @@ export function EditorWorkspace({
             selectBroll={selectBroll}
             seekBroll={seekSource}
             addBroll={() => setTab("broll")}
+            zoom={zoom}
+            setZoom={setZoom}
+            shortcutHint={hint}
           />
         </div>
       )}
@@ -655,18 +701,42 @@ export function EditorWorkspace({
               {t("workspace.shortcutsDescription")}
             </DialogDescription>
           </DialogHeader>
-          <dl className="divide-y rounded-lg border">
-            {SHORTCUTS.map(([keys, label]) => (
-              <div
-                key={label}
-                className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-              >
-                <dt>{t(label)}</dt>
-                <dd>
-                  <Keys keys={keys.map(shortcutKey)} />
-                </dd>
-              </div>
-            ))}
+          <label className="flex items-center justify-between gap-3 text-sm">
+            {t("shortcuts.preset")}
+            <Select value={shortcutPreset} onValueChange={(value) => chooseShortcuts(value as ShortcutPreset)}>
+              <SelectTrigger size="sm" aria-label={t("shortcuts.preset")} className="w-52">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(SHORTCUT_PRESETS).map(([id, preset]) => (
+                  <SelectItem key={id} value={id}>
+                    {preset.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          <dl className="max-h-[55vh] divide-y overflow-y-auto rounded-lg border">
+            {SHORTCUT_ACTIONS.map((action) => {
+              const bindings = SHORTCUT_PRESETS[shortcutPreset].bindings[action];
+              if (!bindings?.length) return null;
+              return (
+                <div key={action} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                  <dt>{t(`shortcuts.actions.${action}`)}</dt>
+                  <dd className="flex flex-wrap justify-end gap-1.5">
+                    {bindings.map((binding) => (
+                      <Keys key={bindingKeys(binding).join("+")} keys={bindingKeys(binding).map(shortcutKey)} />
+                    ))}
+                  </dd>
+                </div>
+              );
+            })}
+            <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+              <dt>{t("shortcuts.aiPrompt")}</dt>
+              <dd>
+                <Keys keys={[t("keys.mod"), "J"]} />
+              </dd>
+            </div>
           </dl>
         </DialogContent>
       </Dialog>

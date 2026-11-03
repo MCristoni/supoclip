@@ -72,30 +72,68 @@ def test_caption_lines_break_at_pauses_and_marked_words():
     assert caption_line_starts([w(0, 1)] * 5, 2) == [0, 2, 4]
 
 
-def translated(display):
+def languages(primary="original", secondary=None, **changes):
     return document(
         segments=[{"id": "s", "start": 0, "end": 3}],
-        captionTranslation={"language": "Portuguese", "display": display, "lines": {"Hello world today": "Olá mundo de hoje agora"}},
+        captions={"primary": primary, "secondary": secondary},
+        captionTranslations={
+            "Portuguese": {"Hello world today": "Olá mundo de hoje agora"},
+            "English": {"Hello world today": "Hi world today"},
+        },
+        **changes,
     )
 
 
-def test_translated_line_spreads_over_the_original_time():
-    words = display_words(translated("translated"))
+def test_translated_main_caption_spreads_over_the_original_line_as_one_line():
+    words = display_words(languages("Portuguese"))
     assert [w["text"] for w in words] == ["Olá", "mundo", "de", "hoje", "agora"]
     assert words[0]["id"] == "a" and words[0]["break_before"]
     assert words[-1]["end"] == pytest.approx(2.5)
-    assert caption_line_starts(words, 4) == [0, 4]
+    assert caption_line_starts(words, 4) == [0]
 
 
-def test_bilingual_and_original_modes():
-    assert display_words(translated("bilingual"))[0]["secondary"] == "Olá mundo de hoje agora"
-    assert display_words(translated("original")) == mapped_words(translated("original"))
+def test_secondary_caption_in_any_language():
+    assert display_words(languages("original", "Portuguese"))[0]["secondary"] == "Olá mundo de hoje agora"
+    both = display_words(languages("Portuguese", "English"))
+    assert (both[0]["text"], both[0]["secondary"]) == ("Olá", "Hi world today")
+    assert display_words(languages("Portuguese", "original"))[0]["secondary"] == "Hello world today"
+    assert display_words(languages()) == mapped_words(languages())
+    # A language without translated lines keeps the original words.
+    assert [w["text"] for w in display_words(languages("German"))] == ["Hello", "world", "today"]
 
 
-def test_bilingual_ass_adds_the_translation_under_the_line(tmp_path: Path):
+def test_two_language_ass_has_the_secondary_line(tmp_path: Path):
     path = tmp_path / "captions.ass"
-    write_ass(path, translated("bilingual"), 1080, 1920)
-    events = [line for line in path.read_text().splitlines() if line.startswith("Dialogue:")]
-    caption_events = [e for e in events if "Hello" in e]
-    assert caption_events
-    assert all("\\N{\\fs" in e and e.endswith("Olá mundo de hoje agora") for e in caption_events)
+    write_ass(path, languages("Portuguese", "English"), 1080, 1920)
+    events = [line for line in path.read_text().splitlines() if line.startswith("Dialogue:") and "Olá" in line]
+    assert events
+    assert all(r"\N{\fs" in e and e.endswith("Hi world today") for e in events)
+
+
+def test_manual_lines_follow_line_starts_only():
+    w = lambda start, end, **extra: {"start": start, "end": end, **extra}
+    words = [w(0, 1, lineStart=True), w(5, 6), w(6, 7), w(7, 8), w(8, 9), w(9, 10, lineStart=True)]
+    assert caption_line_starts(words, 0) == [0, 5]
+    assert caption_line_starts([w(0, 1), w(1, 2, join_previous=True), w(2, 3, join_previous=True)], 1) == [0]
+    doc = document(
+        segments=[{"id": "s", "start": 0, "end": 3}],
+        captions={"wordsPerLine": 0},
+        words=[
+            {"id": "a", "start": 0, "end": 0.5, "text": "Hello", "lineStart": True},
+            {"id": "b", "start": 1, "end": 1.5, "text": "world"},
+            {"id": "c", "start": 2.8, "end": 2.9, "text": "today", "lineStart": True},
+        ],
+    )
+    assert caption_line_starts(mapped_words(doc), doc.captions.wordsPerLine) == [0, 2]
+
+
+def test_first_translation_format_migrates_to_caption_languages():
+    legacy = {
+        "segments": [{"id": "s", "start": 0, "end": 3}],
+        "captionTranslation": {"language": "Portuguese", "display": "bilingual", "lines": {"a": "b"}},
+    }
+    doc = EditDocument.model_validate(legacy)
+    assert doc.captionTranslations == {"Portuguese": {"a": "b"}}
+    assert (doc.captions.primary, doc.captions.secondary) == ("original", "Portuguese")
+    translated = EditDocument.model_validate({**legacy, "captionTranslation": {**legacy["captionTranslation"], "display": "translated"}})
+    assert (translated.captions.primary, translated.captions.secondary) == ("Portuguese", None)

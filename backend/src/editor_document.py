@@ -23,6 +23,7 @@ BROLL_MIN_SECONDS = 0.2
 BROLL_CONTINUATION_MIN_SECONDS = 0.04
 BROLL_FADE_SECONDS = 0.25
 TIME_EPSILON = 1e-9
+ORIGINAL_CAPTIONS = "original"
 MIN_SPEED, MAX_SPEED, MAX_FADE = 0.5, 2.0, 2.0
 # Bilingual translations, relative to the caption size; the editor uses the same factor.
 SECONDARY_SCALE = 0.72
@@ -62,6 +63,8 @@ class Word(Model):
     end: float = Field(gt=0)
     text: str = Field(max_length=120)
     highlight: bool = False
+    # Manual line grouping: a caption line starts at this word.
+    lineStart: bool = False
 
     @model_validator(mode="after")
     def ordered(self):
@@ -81,13 +84,18 @@ class CaptionStyle(Model):
     accent: str = Field(default="#FACC15", pattern=r"^#[0-9a-fA-F]{6}$")
     y: float = Field(default=0.78, ge=0.1, le=0.9)
     background: bool = True
-    wordsPerLine: int = Field(default=4, ge=1, le=8)
+    # 0 = manual grouping: lines start only at words marked lineStart.
+    wordsPerLine: int = Field(default=4, ge=0, le=8)
     # Colour the word being spoken with the accent, as the generated clip does.
     karaoke: bool = False
     uppercase: bool = False
     # Caption template the clip was generated with; supplies the animation, outline,
     # word pill and emphasis styling that the fields above don't expose.
     template: str = Field(default="default", min_length=1, max_length=50)
+    # Language of the main captions: "original" or a key of captionTranslations.
+    primary: str = Field(default=ORIGINAL_CAPTIONS, min_length=1, max_length=60)
+    # Smaller captions under the main ones, in another language; None = none.
+    secondary: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class Framing(Model):
@@ -171,14 +179,30 @@ class CaptionTransform(TextTransform):
     size: float | None = Field(default=None, ge=5, le=528)
 
 
-class CaptionTranslation(Model):
-    """AI translation of the caption lines, keyed by each original line's text."""
+TranslatedLines = Annotated[
+    dict[Annotated[str, Field(max_length=1000)], Annotated[str, Field(max_length=1000)]],
+    Field(max_length=2000),
+]
 
-    language: str = Field(min_length=1, max_length=60)
-    display: Literal["original", "translated", "bilingual"] = "translated"
-    lines: dict[Annotated[str, Field(max_length=1000)], Annotated[str, Field(max_length=1000)]] = Field(
-        default_factory=dict, max_length=2000
-    )
+
+def migrate_caption_translation(document: dict) -> dict:
+    """Turn the editor's first translation format (one language and a display mode,
+    briefly shipped on 2026-11-02) into primary/secondary caption languages."""
+    legacy = document.get("captionTranslation")
+    if "captionTranslation" not in document:
+        return document
+    document = {key: value for key, value in document.items() if key != "captionTranslation"}
+    if not isinstance(legacy, dict) or not legacy.get("language"):
+        return document
+    language, display = str(legacy["language"]), legacy.get("display")
+    document["captionTranslations"] = {**(document.get("captionTranslations") or {}), language: legacy.get("lines") or {}}
+    captions = dict(document.get("captions") or {})
+    if display == "translated":
+        captions.setdefault("primary", language)
+    elif display == "bilingual":
+        captions.setdefault("secondary", language)
+    document["captions"] = captions
+    return document
 
 
 class EditDocument(Model):
@@ -196,7 +220,15 @@ class EditDocument(Model):
     textTransforms: dict[Literal["hook", "captions"], TextTransform] = Field(default_factory=dict)
     captionTransforms: dict[Annotated[str, Field(max_length=300)], CaptionTransform] = Field(default_factory=dict, max_length=5000)
     broll: list[BRollClip] = Field(default_factory=list, max_length=60)
-    captionTranslation: CaptionTranslation | None = None
+    # AI translations of the caption lines: language -> original line text -> translation.
+    captionTranslations: dict[Annotated[str, Field(min_length=1, max_length=60)], TranslatedLines] = Field(
+        default_factory=dict, max_length=12
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate(cls, data):
+        return migrate_caption_translation(data) if isinstance(data, dict) else data
 
     def validate_duration(self, duration: float):
         if any(s.end > duration + 0.05 for s in self.segments):
@@ -308,31 +340,35 @@ def caption_line_text(group: list[dict]) -> str:
 def display_words(document: EditDocument) -> list[dict]:
     """The words captions draw, mirroring the editor's displayWords.
 
-    A translated line spreads its own words evenly over the original line's time;
-    bilingual mode keeps the original words and hangs the translation off the
-    line's first word as ``secondary``.
+    The primary language replaces each line's words with its translation, spread
+    evenly over the original line's time (an untranslated line keeps its words);
+    the secondary language hangs off the line's first word as ``secondary``.
     """
     from .media.captions import caption_line_starts
 
     words = mapped_words(document)
-    translation = document.captionTranslation
-    if translation is None or translation.display == "original":
+    primary, secondary = document.captions.primary, document.captions.secondary
+    if primary == ORIGINAL_CAPTIONS and not secondary:
         return words
+
+    def line_in(language: str, group: list[dict]) -> str:
+        key = caption_line_text(group)
+        text = key if language == ORIGINAL_CAPTIONS else document.captionTranslations.get(language, {}).get(key, "")
+        return " ".join(text.split())
+
     starts = caption_line_starts(words, document.captions.wordsPerLine)
     result = []
     for line, index in enumerate(starts):
         group = words[index:starts[line + 1] if line + 1 < len(starts) else len(words)]
-        translated = " ".join(translation.lines.get(caption_line_text(group), "").split())
-        if not translated:
-            result.extend(group)
-        elif translation.display == "bilingual":
-            result.extend([{**group[0], "secondary": translated}, *group[1:]])
-        else:
+        translated = "" if primary == ORIGINAL_CAPTIONS else line_in(primary, group)
+        below = line_in(secondary, group) if secondary and secondary != primary else ""
+        shown = group
+        if translated:
             tokens = translated.split(" ")
             start = group[0]["start"]
             step = (group[-1]["end"] - start) / len(tokens)
             # The first token keeps the line's ID, so its placement override still applies.
-            result.extend(
+            shown = [
                 {
                     "id": group[0]["id"] if n == 0 else f"{group[0]['id']}~{n}",
                     "start": start + n * step,
@@ -340,9 +376,11 @@ def display_words(document: EditDocument) -> list[dict]:
                     "text": text[:120],
                     "highlight": False,
                     "break_before": n == 0,
+                    "join_previous": n > 0,
                 }
                 for n, text in enumerate(tokens)
-            )
+            ]
+        result.extend([{**shown[0], "secondary": below}, *shown[1:]] if below else shown)
     return result
 
 

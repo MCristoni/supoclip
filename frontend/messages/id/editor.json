@@ -37,7 +37,8 @@
   "keys": {
     "space": "Spasi",
     "shift": "Shift",
-    "mod": "Ctrl/⌘"
+    "mod": "Ctrl/⌘",
+    "alt": "Alt"
   },
   "tabs": {
     "captions": "Caption",
@@ -100,24 +101,24 @@
     "wordEnd": "Akhir kata {n}",
     "newWord": "Baru",
     "addWord": "Tambah kata di playhead",
-    "translateTitle": "Terjemahan AI",
-    "translateDescription": "Terjemahkan teks dengan model lokal. Setiap baris bisa diperbaiki di bawah.",
-    "translateLanguage": "Bahasa terjemahan",
     "translate": "Terjemahkan",
-    "translateMissing": "Terjemahkan {count} baris baru",
     "translating": "Menerjemahkan…",
     "translated": "{count} baris diterjemahkan",
     "translateFailed": "Teks tidak dapat diterjemahkan",
-    "translateDisplay": "Teks yang ditampilkan",
-    "display": {
-      "original": "Asli",
-      "translated": "Terjemahan",
-      "bilingual": "Keduanya"
-    },
     "translateLines": "Baris terjemahan",
     "translationOf": "Terjemahan dari “{text}”",
     "translationPlaceholder": "Belum ada terjemahan",
-    "translateRemove": "Hapus terjemahan"
+    "translateRemove": "Hapus terjemahan {language}",
+    "manualLines": "Manual",
+    "manualHint": "Bagi dan gabungkan baris dengan tombol teks di timeline.",
+    "languagesTitle": "Bahasa teks",
+    "languagesDescription": "Teks utama dan sekunder bisa berupa ucapan video atau terjemahan AI dari model lokal.",
+    "primary": "Teks utama",
+    "secondary": "Teks sekunder",
+    "originalLanguage": "Asli (audio video)",
+    "noSecondary": "Tidak ada",
+    "translationStatus": "{done} dari {total} baris diterjemahkan",
+    "editLanguage": "Terjemahan yang diedit"
   },
   "framing": {
     "title": "Framing",
@@ -233,7 +234,9 @@
     "addTransition": "Memudar ke segmen berikutnya",
     "removeTransition": "Hapus pudar ke segmen berikutnya",
     "captionStart": "Awal “{text}”",
-    "captionEnd": "Akhir “{text}”"
+    "captionEnd": "Akhir “{text}”",
+    "splitCaption": "Bagi teks di playhead",
+    "mergeCaption": "Gabungkan teks dengan berikutnya"
   },
   "export": {
     "exported": "Video diekspor",
@@ -339,7 +342,30 @@
     "undo": "Urungkan",
     "redo": "Ulangi",
     "save": "Simpan draf",
-    "aiPrompt": "Edit dengan AI"
+    "aiPrompt": "Edit dengan AI",
+    "preset": "Pintasan gaya",
+    "actions": {
+      "playPause": "Putar / jeda",
+      "play": "Putar",
+      "pause": "Jeda",
+      "frameBack": "Bingkai sebelumnya",
+      "frameForward": "Bingkai berikutnya",
+      "jumpBack": "Mundur satu detik",
+      "jumpForward": "Maju satu detik",
+      "previousEdit": "Potongan sebelumnya",
+      "nextEdit": "Potongan berikutnya",
+      "setIn": "Atur titik masuk",
+      "setOut": "Atur titik keluar",
+      "split": "Bagi di playhead",
+      "deleteSelection": "Hapus B-roll terpilih",
+      "zoomIn": "Perbesar timeline",
+      "zoomOut": "Perkecil timeline",
+      "zoomFit": "Pas-kan timeline",
+      "undo": "Urungkan",
+      "redo": "Ulangi",
+      "save": "Simpan draf",
+      "help": "Tampilkan pintasan"
+    }
   },
   "broll": {
     "lane": "B-roll",

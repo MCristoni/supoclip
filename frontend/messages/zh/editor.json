@@ -37,7 +37,8 @@
   "keys": {
     "space": "空格",
     "shift": "Shift",
-    "mod": "Ctrl/⌘"
+    "mod": "Ctrl/⌘",
+    "alt": "Alt"
   },
   "tabs": {
     "captions": "字幕",
@@ -100,24 +101,24 @@
     "wordEnd": "第 {n} 个词的结束",
     "newWord": "新词",
     "addWord": "在播放头处添加词",
-    "translateTitle": "AI 翻译",
-    "translateDescription": "用本地模型翻译字幕，可在下方逐行修改。",
-    "translateLanguage": "翻译语言",
     "translate": "翻译",
-    "translateMissing": "翻译 {count} 行新字幕",
     "translating": "正在翻译…",
     "translated": "已翻译 {count} 行",
     "translateFailed": "无法翻译字幕",
-    "translateDisplay": "显示的字幕",
-    "display": {
-      "original": "原文",
-      "translated": "译文",
-      "bilingual": "双语"
-    },
     "translateLines": "翻译行",
     "translationOf": "“{text}”的翻译",
     "translationPlaceholder": "尚未翻译",
-    "translateRemove": "删除翻译"
+    "translateRemove": "删除{language}翻译",
+    "manualLines": "手动",
+    "manualHint": "用时间线上的字幕按钮拆分和合并字幕行。",
+    "languagesTitle": "字幕语言",
+    "languagesDescription": "主字幕和副字幕可以是视频原声，也可以是本地模型的 AI 翻译。",
+    "primary": "主字幕",
+    "secondary": "副字幕",
+    "originalLanguage": "原文（视频音频）",
+    "noSecondary": "无",
+    "translationStatus": "已翻译 {done}/{total} 行",
+    "editLanguage": "要编辑的翻译"
   },
   "framing": {
     "title": "构图",
@@ -233,7 +234,9 @@
     "addTransition": "淡入下一片段",
     "removeTransition": "移除到下一片段的淡化",
     "captionStart": "“{text}”的开始",
-    "captionEnd": "“{text}”的结束"
+    "captionEnd": "“{text}”的结束",
+    "splitCaption": "在播放头处拆分字幕",
+    "mergeCaption": "与下一条字幕合并"
   },
   "export": {
     "exported": "视频已导出",
@@ -339,7 +342,30 @@
     "undo": "撤销",
     "redo": "重做",
     "save": "保存草稿",
-    "aiPrompt": "AI 编辑"
+    "aiPrompt": "AI 编辑",
+    "preset": "快捷键风格",
+    "actions": {
+      "playPause": "播放 / 暂停",
+      "play": "播放",
+      "pause": "暂停",
+      "frameBack": "上一帧",
+      "frameForward": "下一帧",
+      "jumpBack": "后退一秒",
+      "jumpForward": "前进一秒",
+      "previousEdit": "上一个剪辑点",
+      "nextEdit": "下一个剪辑点",
+      "setIn": "设置入点",
+      "setOut": "设置出点",
+      "split": "在播放头处分割",
+      "deleteSelection": "删除所选 B-roll",
+      "zoomIn": "放大时间线",
+      "zoomOut": "缩小时间线",
+      "zoomFit": "适应时间线",
+      "undo": "撤销",
+      "redo": "重做",
+      "save": "保存草稿",
+      "help": "显示快捷键"
+    }
   },
   "broll": {
     "lane": "B-roll",

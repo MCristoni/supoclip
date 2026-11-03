@@ -37,7 +37,8 @@
   "keys": {
     "space": "Espaço",
     "shift": "Shift",
-    "mod": "Ctrl/⌘"
+    "mod": "Ctrl/⌘",
+    "alt": "Alt"
   },
   "tabs": {
     "captions": "Legendas",
@@ -100,24 +101,24 @@
     "wordEnd": "Fim da palavra {n}",
     "newWord": "Nova",
     "addWord": "Adicionar palavra no cursor",
-    "translateTitle": "Tradução por IA",
-    "translateDescription": "Traduz as legendas com o modelo local. Dá para corrigir cada linha abaixo.",
-    "translateLanguage": "Idioma da tradução",
     "translate": "Traduzir",
-    "translateMissing": "Traduzir {count} linhas novas",
     "translating": "Traduzindo…",
     "translated": "{count} linhas traduzidas",
     "translateFailed": "Não foi possível traduzir as legendas",
-    "translateDisplay": "Legendas exibidas",
-    "display": {
-      "original": "Original",
-      "translated": "Traduzida",
-      "bilingual": "Ambas"
-    },
     "translateLines": "Linhas traduzidas",
     "translationOf": "Tradução de “{text}”",
     "translationPlaceholder": "Ainda sem tradução",
-    "translateRemove": "Remover tradução"
+    "translateRemove": "Apagar a tradução em {language}",
+    "manualLines": "Manual",
+    "manualHint": "Divida e junte linhas com os botões de legenda na linha do tempo.",
+    "languagesTitle": "Idiomas das legendas",
+    "languagesDescription": "As legendas principal e secundária podem ser a fala do vídeo ou uma tradução por IA feita pelo modelo local.",
+    "primary": "Legenda principal",
+    "secondary": "Legenda secundária",
+    "originalLanguage": "Original (áudio do vídeo)",
+    "noSecondary": "Nenhuma",
+    "translationStatus": "{done} de {total} linhas traduzidas",
+    "editLanguage": "Tradução para editar"
   },
   "framing": {
     "title": "Enquadramento",
@@ -233,7 +234,9 @@
     "addTransition": "Fade para o próximo segmento",
     "removeTransition": "Remover o fade para o próximo segmento",
     "captionStart": "Início de “{text}”",
-    "captionEnd": "Fim de “{text}”"
+    "captionEnd": "Fim de “{text}”",
+    "splitCaption": "Dividir a legenda no cursor",
+    "mergeCaption": "Juntar a legenda com a próxima"
   },
   "export": {
     "exported": "Vídeo exportado",
@@ -339,7 +342,30 @@
     "undo": "Desfazer",
     "redo": "Refazer",
     "save": "Salvar rascunho",
-    "aiPrompt": "Editar com IA"
+    "aiPrompt": "Editar com IA",
+    "preset": "Atalhos no estilo de",
+    "actions": {
+      "playPause": "Reproduzir / pausar",
+      "play": "Reproduzir",
+      "pause": "Pausar",
+      "frameBack": "Quadro anterior",
+      "frameForward": "Próximo quadro",
+      "jumpBack": "Voltar um segundo",
+      "jumpForward": "Avançar um segundo",
+      "previousEdit": "Corte anterior",
+      "nextEdit": "Próximo corte",
+      "setIn": "Marcar entrada",
+      "setOut": "Marcar saída",
+      "split": "Dividir no cursor",
+      "deleteSelection": "Remover B-roll selecionado",
+      "zoomIn": "Aproximar a linha do tempo",
+      "zoomOut": "Afastar a linha do tempo",
+      "zoomFit": "Ajustar a linha do tempo",
+      "undo": "Desfazer",
+      "redo": "Refazer",
+      "save": "Salvar rascunho",
+      "help": "Mostrar atalhos"
+    }
   },
   "broll": {
     "lane": "B-roll",

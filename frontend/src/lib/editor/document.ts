@@ -14,17 +14,17 @@ export interface CaptionWord {
   end: number;
   text: string;
   highlight: boolean;
+  /** Manual line grouping: a caption line starts at this word. */
+  lineStart?: boolean;
   /** Display-only: start a new caption line here (each translated line). */
   breakBefore?: boolean;
-  /** Display-only: translation shown under this line in bilingual mode. */
+  /** Display-only: never break before this word (the rest of a translated line). */
+  joinPrevious?: boolean;
+  /** Display-only: the secondary caption shown under this line. */
   secondary?: string;
 }
-/** AI translation of the caption lines, keyed by each original line's text. */
-export interface CaptionTranslation {
-  language: string;
-  display: "original" | "translated" | "bilingual";
-  lines: Record<string, string>;
-}
+/** Caption language that means the words as transcribed from the video. */
+export const ORIGINAL_CAPTIONS = "original";
 export interface CaptionStyle {
   enabled: boolean;
   font:
@@ -43,6 +43,10 @@ export interface CaptionStyle {
   uppercase?: boolean;
   /** Caption template the clip was generated with; supplies its animation and outline. */
   template?: string;
+  /** Language of the main captions: "original" or a translation in `captionTranslations`. */
+  primary?: string;
+  /** Smaller captions under the main ones, in another language; absent = none. */
+  secondary?: string | null;
 }
 /** Template styling the editor's own caption controls don't cover. */
 export interface CaptionLook {
@@ -120,7 +124,8 @@ export interface EditDocument {
   captionTransforms?: Record<string, CaptionTransform>;
   /** Absent on drafts cached before the editor had B-roll. */
   broll?: BRollClip[];
-  captionTranslation?: CaptionTranslation | null;
+  /** AI translations of the caption lines: language → original line text → translation. */
+  captionTranslations?: Record<string, Record<string, string>>;
 }
 export type TextLayer = "hook" | "captions";
 export interface TextTransform { x: number; y: number; scale: number }
@@ -279,15 +284,19 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
   return result;
 }
 /**
- * Caption lines exactly as the generation renderer cuts them: at most `count`
- * words, and a new line after a pause, so a line never shows words spoken much later.
+ * Caption lines exactly as the generation renderer cuts them. Automatic grouping
+ * (`count` > 0) starts a line after `count` words or a pause, so a line never shows
+ * words spoken much later; manual grouping (`count` = 0) only at words marked
+ * `lineStart`. Mirrors the server's caption_line_starts.
  */
 export const CAPTION_MAX_GAP_SECONDS = 1.0;
+export const MANUAL_LINES = 0;
 export function captionGroups(words: CaptionWord[], count: number) {
   const groups: CaptionWord[][] = [];
   for (const word of words) {
     const line = groups.at(-1);
-    if (!line || line.length >= count || word.breakBefore || word.start - line[line.length - 1].end > CAPTION_MAX_GAP_SECONDS)
+    const automatic = count > 0 && !!line && (line.length >= count || word.start - line[line.length - 1].end > CAPTION_MAX_GAP_SECONDS);
+    if (!line || word.breakBefore || word.lineStart || (automatic && !word.joinPrevious))
       groups.push([word]);
     else line.push(word);
   }
@@ -312,28 +321,76 @@ export function captionAt(doc: EditDocument, time: number) {
 
 export const captionLineText = (group: CaptionWord[]) => group.map(word => word.text).join(" ");
 
+/** Switch to manual grouping, keeping today's lines as the starting point. */
+export function toManualLines(doc: EditDocument): EditDocument {
+  if (doc.captions.wordsPerLine === MANUAL_LINES) return doc;
+  const starts = new Set(captionGroups(mappedWords(doc), doc.captions.wordsPerLine).map(group => group[0].id));
+  return {
+    ...doc,
+    captions: { ...doc.captions, wordsPerLine: MANUAL_LINES },
+    words: doc.words.map(word => ({ ...word, lineStart: starts.has(word.id) || undefined })),
+  };
+}
+/** Back to automatic grouping by word count; manual line starts are dropped. */
+export function toAutoLines(doc: EditDocument, count: number): EditDocument {
+  return {
+    ...doc,
+    captions: { ...doc.captions, wordsPerLine: count },
+    words: doc.words.map(word => (word.lineStart ? { ...word, lineStart: undefined } : word)),
+  };
+}
+/** Split the caption line under `time` (edit seconds) before the first word not yet spoken. */
+export function splitCaptionAt(doc: EditDocument, time: number): EditDocument {
+  const manual = toManualLines(doc);
+  const group = captionAt(manual, time);
+  if (!group || group.length < 2) return doc;
+  const next = group.slice(1).find(word => word.start >= time - 1e-6) ?? group[group.length - 1];
+  return { ...manual, words: manual.words.map(word => word.id === next.id ? { ...word, lineStart: true } : word) };
+}
+/** Join the caption line under (or just before) `time` with the line after it. */
+export function mergeCaptionWithNext(doc: EditDocument, time: number): EditDocument {
+  const manual = toManualLines(doc);
+  const groups = captionGroups(mappedWords(manual), MANUAL_LINES);
+  let index = -1;
+  groups.forEach((group, i) => { if (group[0].start <= time + 1e-6) index = i; });
+  const next = groups[Math.max(0, index) + 1];
+  if (!next) return doc;
+  return { ...manual, words: manual.words.map(word => word.id === next[0].id ? { ...word, lineStart: undefined } : word) };
+}
+
 /**
- * The words captions draw. A translated line spreads its own words evenly over
- * the original line's time; bilingual mode keeps the original words and hangs
- * the translation off the line's first word. Mirrors the server's display_words.
+ * The words captions draw. The primary language replaces each line's words with its
+ * translation, spread evenly over the original line's time (an untranslated line
+ * keeps its words); the secondary language hangs off the line's first word. Mirrors
+ * the server's display_words.
  */
 export function displayWords(doc: EditDocument): CaptionWord[] {
-  const words = mappedWords(doc), translation = doc.captionTranslation;
-  if (!translation || translation.display === "original") return words;
+  const words = mappedWords(doc);
+  const primary = doc.captions.primary ?? ORIGINAL_CAPTIONS, secondary = doc.captions.secondary;
+  if (primary === ORIGINAL_CAPTIONS && !secondary) return words;
+  const lineIn = (language: string, group: CaptionWord[]) => {
+    const key = captionLineText(group);
+    const text = language === ORIGINAL_CAPTIONS ? key : doc.captionTranslations?.[language]?.[key];
+    return text?.trim().replace(/\s+/g, " ") || undefined;
+  };
   return captionGroups(words, doc.captions.wordsPerLine).flatMap(group => {
-    const translated = translation.lines[captionLineText(group)]?.trim().replace(/\s+/g, " ");
-    if (!translated) return group;
-    if (translation.display === "bilingual") return [{ ...group[0], secondary: translated }, ...group.slice(1)];
-    const tokens = translated.split(" "), start = group[0].start, step = (group[group.length - 1].end - start) / tokens.length;
-    // The first token keeps the line's ID, so its placement override still applies.
-    return tokens.map((text, n) => ({
-      id: n ? `${group[0].id}~${n}` : group[0].id,
-      start: start + n * step,
-      end: start + (n + 1) * step,
-      text: text.slice(0, 120),
-      highlight: false,
-      breakBefore: n === 0,
-    }));
+    const translated = primary === ORIGINAL_CAPTIONS ? undefined : lineIn(primary, group);
+    const below = secondary && secondary !== primary ? lineIn(secondary, group) : undefined;
+    let line: CaptionWord[] = group;
+    if (translated) {
+      const tokens = translated.split(" "), start = group[0].start, step = (group[group.length - 1].end - start) / tokens.length;
+      // The first token keeps the line's ID, so its placement override still applies.
+      line = tokens.map((text, n) => ({
+        id: n ? `${group[0].id}~${n}` : group[0].id,
+        start: start + n * step,
+        end: start + (n + 1) * step,
+        text: text.slice(0, 120),
+        highlight: false,
+        breakBefore: n === 0,
+        joinPrevious: n > 0,
+      }));
+    }
+    return below ? [{ ...line[0], secondary: below }, ...line.slice(1)] : line;
   });
 }
 export const displayGroups = (doc: EditDocument) => captionGroups(displayWords(doc), doc.captions.wordsPerLine);

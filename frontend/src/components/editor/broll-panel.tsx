@@ -19,7 +19,7 @@ import {
   type EditorState,
 } from "@/lib/editor/document";
 import { cn } from "@/lib/utils";
-import { editorMessage, Field, Range, Section } from "./studio-ui";
+import { editorMessage, Field, NumberField, Range, Section } from "./studio-ui";
 import { editorRequest } from "./use-editor";
 
 interface Props {
@@ -244,15 +244,11 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
           <div className="grid grid-cols-2 gap-3">
             {(["start", "end"] as const).map((edge) => (
               <Field key={edge} label={t(`broll.${edge}`)}>
-                <Input
-                  type="number"
-                  step="0.01"
+                <NumberField
                   className="h-8 tabular-nums"
                   aria-label={t(`broll.${edge}Seconds`)}
-                  value={Number(clip[edge].toFixed(2))}
-                  onChange={(e) => {
-                    const value = Number(e.target.value);
-                    if (!Number.isFinite(value)) return;
+                  value={clip[edge]}
+                  onCommit={(value) => {
                     update(
                       (d) =>
                         placeBroll(

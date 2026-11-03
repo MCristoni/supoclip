@@ -1,6 +1,7 @@
 "use client";
-import type { ComponentProps, ReactNode } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
@@ -164,6 +165,52 @@ export function Keys({
 }
 
 /** Icon button with a tooltip that doubles as shortcut documentation. */
+/**
+ * A number typed freely and applied on Enter or blur; Escape restores the current
+ * value. Accepts a decimal comma and m:ss.cc. `bare` drops the boxed input style.
+ */
+export function NumberField({
+  value,
+  onCommit,
+  digits = 2,
+  bare = false,
+  ...props
+}: Omit<ComponentProps<"input">, "value" | "onChange" | "type"> & {
+  value: number;
+  onCommit: (value: number) => void;
+  digits?: number;
+  bare?: boolean;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // Enter and Escape blur the field; the ref keeps that blur from committing twice.
+  const pending = useRef<string | null>(null);
+  const edit = (text: string | null) => { pending.current = text; setDraft(text); };
+  const commit = () => {
+    const text = pending.current?.trim().replace(",", ".");
+    edit(null);
+    if (!text) return;
+    const [minutes, seconds] = text.includes(":") ? text.split(":") : ["0", text];
+    const parsed = Number(minutes) * 60 + Number(seconds);
+    if (Number.isFinite(parsed) && Math.abs(parsed - value) > 1e-9) onCommit(parsed);
+  };
+  const field = {
+    ...props,
+    type: "text",
+    inputMode: "decimal" as const,
+    value: draft ?? value.toFixed(digits),
+    onFocus: (event: React.FocusEvent<HTMLInputElement>) => { edit(value.toFixed(digits)); event.currentTarget.select(); props.onFocus?.(event); },
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => edit(event.target.value),
+    onBlur: (event: React.FocusEvent<HTMLInputElement>) => { commit(); props.onBlur?.(event); },
+    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+      event.stopPropagation();
+      if (event.key === "Enter") { commit(); event.currentTarget.blur(); }
+      if (event.key === "Escape") { edit(null); event.currentTarget.blur(); }
+      props.onKeyDown?.(event);
+    },
+  };
+  return bare ? <input {...field} /> : <Input {...field} />;
+}
+
 export function ToolButton({
   label,
   shortcut,

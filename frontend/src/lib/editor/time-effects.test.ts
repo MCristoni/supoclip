@@ -7,13 +7,19 @@ import {
   fadeVisibility,
   hasTimeEffects,
   locate,
+  MANUAL_LINES,
+  mergeCaptionWithNext,
   mappedBroll,
   mappedWords,
   outputTime,
   renderSegments,
   retimeCaptionGroup,
+  splitCaptionAt,
+  toAutoLines,
+  toManualLines,
   type EditDocument,
 } from "./document";
+import { shortcutAction } from "./shortcuts";
 import { draft } from "./document.test-fixture";
 
 const footage = { provider: "pexels" as const, id: 1, width: 1080, height: 1920, duration: 20, fileUrl: "https://videos.pexels.com/a.mp4", pageUrl: "", thumbnail: "", credit: "" };
@@ -81,23 +87,65 @@ describe("caption timing drag", () => {
   });
 });
 
-describe("caption translation", () => {
+describe("caption languages", () => {
   const lines = { "Hello world today": "Olá mundo de hoje agora" };
-  const doc = (display: "original" | "translated" | "bilingual"): EditDocument =>
-    ({ ...draft, captionTranslation: { language: "Portuguese", display, lines } });
+  const doc = (primary: string, secondary?: string): EditDocument =>
+    ({ ...draft, captions: { ...draft.captions, primary, secondary }, captionTranslations: { Portuguese: lines, English: { "Hello world today": "Hi world today" } } });
 
-  it("spreads a translated line over the original line's time", () => {
-    const words = displayWords(doc("translated"));
+  it("spreads a translated main caption over the original line's time, as one line", () => {
+    const words = displayWords(doc("Portuguese"));
     expect(words.map(w => w.text)).toEqual(["Olá", "mundo", "de", "hoje", "agora"]);
     expect(words[0]).toMatchObject({ id: "a", start: 0, breakBefore: true });
     expect(words.at(-1)!.end).toBeCloseTo(2.5);
-    // Five words at four per line: the translation wraps to a second line.
-    expect(displayGroups(doc("translated")).map(g => g.length)).toEqual([4, 1]);
+    expect(displayGroups(doc("Portuguese")).map(g => g.length)).toEqual([5]);
   });
 
-  it("keeps the original words in bilingual mode and original mode", () => {
-    expect(displayWords(doc("bilingual"))[0].secondary).toBe("Olá mundo de hoje agora");
+  it("hangs the secondary language under the line, in any combination", () => {
+    expect(displayWords(doc("original", "Portuguese"))[0].secondary).toBe("Olá mundo de hoje agora");
+    const both = displayWords(doc("Portuguese", "English"));
+    expect(both[0]).toMatchObject({ text: "Olá", secondary: "Hi world today" });
+    expect(displayWords(doc("Portuguese", "original"))[0].secondary).toBe("Hello world today");
+  });
+
+  it("falls back to the original words where a line has no translation", () => {
     expect(displayWords(doc("original"))).toEqual(mappedWords(draft));
-    expect(displayWords({ ...draft, captionTranslation: { language: "Portuguese", display: "translated", lines: {} } })).toEqual(mappedWords(draft));
+    expect(displayWords({ ...doc("German"), captionTranslations: {} })).toEqual(mappedWords(draft));
+  });
+});
+
+describe("manual caption lines", () => {
+  const doc: EditDocument = { ...draft, captions: { ...draft.captions, wordsPerLine: 1 } };
+  const texts = (d: EditDocument) => captionGroups(mappedWords(d), d.captions.wordsPerLine).map(g => g.map(w => w.text).join(" "));
+
+  it("starts from today's lines and then ignores word counts and pauses", () => {
+    const manual = toManualLines(doc);
+    expect(manual.captions.wordsPerLine).toBe(MANUAL_LINES);
+    expect(texts(manual)).toEqual(["Hello", "world", "today"]);
+    const joined = mergeCaptionWithNext(mergeCaptionWithNext(manual, 0), 0);
+    expect(texts(joined)).toEqual(["Hello world today"]);
+    expect(texts(splitCaptionAt(joined, 1.2))).toEqual(["Hello world", "today"]);
+    expect(texts(toAutoLines(joined, 4))).toEqual(["Hello world today"]);
+    expect(toAutoLines(joined, 4).words.some(w => w.lineStart)).toBe(false);
+  });
+});
+
+describe("shortcut layouts", () => {
+  const press = (key: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, ...init });
+  it("maps each editor's keys", () => {
+    expect(shortcutAction("supoclip", press("s"))).toBe("split");
+    expect(shortcutAction("premiere", press("k", { ctrlKey: true }))).toBe("split");
+    expect(shortcutAction("premiere", press("k"))).toBe("pause");
+    expect(shortcutAction("resolve", press("Z", { shiftKey: true }))).toBe("zoomFit");
+    expect(shortcutAction("vegas", press("ArrowUp"))).toBe("zoomIn");
+    expect(shortcutAction("aftereffects", press("“", { altKey: true, code: "BracketLeft" }))).toBe("setIn");
+    expect(shortcutAction("capcut", press("q"))).toBe("setIn");
+  });
+  it("tells modifiers apart", () => {
+    expect(shortcutAction("supoclip", press("ArrowLeft"))).toBe("frameBack");
+    expect(shortcutAction("supoclip", press("ArrowLeft", { shiftKey: true }))).toBe("jumpBack");
+    expect(shortcutAction("supoclip", press("?", { shiftKey: true }))).toBe("help");
+    expect(shortcutAction("supoclip", press("+", { shiftKey: true }))).toBe("zoomIn");
+    expect(shortcutAction("supoclip", press("z", { metaKey: true, shiftKey: true }))).toBe("redo");
+    expect(shortcutAction("supoclip", press("x"))).toBeNull();
   });
 });

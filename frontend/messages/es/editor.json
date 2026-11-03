@@ -37,7 +37,8 @@
   "keys": {
     "space": "Espacio",
     "shift": "Mayús",
-    "mod": "Ctrl/⌘"
+    "mod": "Ctrl/⌘",
+    "alt": "Alt"
   },
   "tabs": {
     "captions": "Subtítulos",
@@ -100,24 +101,24 @@
     "wordEnd": "Fin de la palabra {n}",
     "newWord": "Nueva",
     "addWord": "Agregar palabra en el cursor",
-    "translateTitle": "Traducción con IA",
-    "translateDescription": "Traduce los subtítulos con el modelo local. Puedes corregir cada línea abajo.",
-    "translateLanguage": "Idioma de la traducción",
     "translate": "Traducir",
-    "translateMissing": "Traducir {count} líneas nuevas",
     "translating": "Traduciendo…",
     "translated": "{count} líneas traducidas",
     "translateFailed": "No se pudieron traducir los subtítulos",
-    "translateDisplay": "Subtítulos visibles",
-    "display": {
-      "original": "Original",
-      "translated": "Traducidos",
-      "bilingual": "Ambos"
-    },
     "translateLines": "Líneas traducidas",
     "translationOf": "Traducción de “{text}”",
     "translationPlaceholder": "Sin traducción todavía",
-    "translateRemove": "Quitar traducción"
+    "translateRemove": "Borrar la traducción en {language}",
+    "manualLines": "Manual",
+    "manualHint": "Divide y une líneas con los botones de subtítulos de la línea de tiempo.",
+    "languagesTitle": "Idiomas de los subtítulos",
+    "languagesDescription": "Los subtítulos principal y secundario pueden ser las palabras del video o una traducción con IA del modelo local.",
+    "primary": "Subtítulo principal",
+    "secondary": "Subtítulo secundario",
+    "originalLanguage": "Original (audio del video)",
+    "noSecondary": "Ninguno",
+    "translationStatus": "{done} de {total} líneas traducidas",
+    "editLanguage": "Traducción a editar"
   },
   "framing": {
     "title": "Encuadre",
@@ -233,7 +234,9 @@
     "addTransition": "Fundido al siguiente segmento",
     "removeTransition": "Quitar el fundido al siguiente segmento",
     "captionStart": "Inicio de “{text}”",
-    "captionEnd": "Fin de “{text}”"
+    "captionEnd": "Fin de “{text}”",
+    "splitCaption": "Dividir el subtítulo en el cursor",
+    "mergeCaption": "Unir el subtítulo con el siguiente"
   },
   "export": {
     "exported": "Video exportado",
@@ -339,7 +342,30 @@
     "undo": "Deshacer",
     "redo": "Rehacer",
     "save": "Guardar borrador",
-    "aiPrompt": "Editar con IA"
+    "aiPrompt": "Editar con IA",
+    "preset": "Atajos al estilo de",
+    "actions": {
+      "playPause": "Reproducir / pausar",
+      "play": "Reproducir",
+      "pause": "Pausar",
+      "frameBack": "Fotograma anterior",
+      "frameForward": "Fotograma siguiente",
+      "jumpBack": "Retroceder un segundo",
+      "jumpForward": "Avanzar un segundo",
+      "previousEdit": "Corte anterior",
+      "nextEdit": "Corte siguiente",
+      "setIn": "Marcar entrada",
+      "setOut": "Marcar salida",
+      "split": "Dividir en el cursor",
+      "deleteSelection": "Quitar B-roll seleccionado",
+      "zoomIn": "Acercar la línea de tiempo",
+      "zoomOut": "Alejar la línea de tiempo",
+      "zoomFit": "Ajustar la línea de tiempo",
+      "undo": "Deshacer",
+      "redo": "Rehacer",
+      "save": "Guardar borrador",
+      "help": "Mostrar atajos"
+    }
   },
   "broll": {
     "lane": "B-roll",

@@ -519,8 +519,7 @@ async def translate_captions(
         caption_line_text(words[index:starts[line + 1] if line + 1 < len(starts) else len(words)])
         for line, index in enumerate(starts)
     ))
-    previous = document.captionTranslation
-    existing = previous.lines if previous is not None and previous.language == language else {}
+    existing = document.captionTranslations.get(language, {})
     pending = [line for line in lines if not existing.get(line, "").strip()]
     if len(pending) > 600:
         raise HTTPException(400, "Too many caption lines to translate at once")

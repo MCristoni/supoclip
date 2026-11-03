@@ -37,7 +37,8 @@
   "keys": {
     "space": "Space",
     "shift": "Shift",
-    "mod": "Ctrl/⌘"
+    "mod": "Ctrl/⌘",
+    "alt": "Alt"
   },
   "tabs": {
     "captions": "Captions",
@@ -100,24 +101,24 @@
     "wordEnd": "Word {n} end",
     "newWord": "New",
     "addWord": "Add word at playhead",
-    "translateTitle": "AI translation",
-    "translateDescription": "Translate the captions with the local model. You can correct each line below.",
-    "translateLanguage": "Translation language",
     "translate": "Translate",
-    "translateMissing": "Translate {count} new lines",
     "translating": "Translating…",
     "translated": "{count} lines translated",
     "translateFailed": "Could not translate the captions",
-    "translateDisplay": "Captions to show",
-    "display": {
-      "original": "Original",
-      "translated": "Translated",
-      "bilingual": "Both"
-    },
     "translateLines": "Translated lines",
     "translationOf": "Translation of “{text}”",
     "translationPlaceholder": "No translation yet",
-    "translateRemove": "Remove translation"
+    "translateRemove": "Delete the {language} translation",
+    "manualLines": "Manual",
+    "manualHint": "Split and join lines with the caption buttons on the timeline.",
+    "languagesTitle": "Caption languages",
+    "languagesDescription": "Main and secondary captions can be the video's own words or an AI translation made by the local model.",
+    "primary": "Main captions",
+    "secondary": "Secondary captions",
+    "originalLanguage": "Original (video audio)",
+    "noSecondary": "None",
+    "translationStatus": "{done} of {total} lines translated",
+    "editLanguage": "Translation to edit"
   },
   "framing": {
     "title": "Framing",
@@ -233,7 +234,9 @@
     "addTransition": "Fade into the next segment",
     "removeTransition": "Remove the fade into the next segment",
     "captionStart": "Start of “{text}”",
-    "captionEnd": "End of “{text}”"
+    "captionEnd": "End of “{text}”",
+    "splitCaption": "Split the caption at the playhead",
+    "mergeCaption": "Join the caption with the next one"
   },
   "export": {
     "exported": "Video exported",
@@ -339,7 +342,30 @@
     "undo": "Undo",
     "redo": "Redo",
     "save": "Save draft",
-    "aiPrompt": "Ask AI to edit"
+    "aiPrompt": "Ask AI to edit",
+    "preset": "Shortcut layout",
+    "actions": {
+      "playPause": "Play / pause",
+      "play": "Play",
+      "pause": "Pause",
+      "frameBack": "Previous frame",
+      "frameForward": "Next frame",
+      "jumpBack": "Back one second",
+      "jumpForward": "Forward one second",
+      "previousEdit": "Previous cut",
+      "nextEdit": "Next cut",
+      "setIn": "Set in point",
+      "setOut": "Set out point",
+      "split": "Split at playhead",
+      "deleteSelection": "Remove selected B-roll",
+      "zoomIn": "Zoom timeline in",
+      "zoomOut": "Zoom timeline out",
+      "zoomFit": "Fit timeline",
+      "undo": "Undo",
+      "redo": "Redo",
+      "save": "Save draft",
+      "help": "Show shortcuts"
+    }
   },
   "broll": {
     "lane": "B-roll",

@@ -5,8 +5,10 @@ AI-related functions for transcript analysis with enhanced precision and viralit
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Literal
 import asyncio
+import contextlib
 import logging
 import math
+import os
 import random
 import re
 
@@ -36,18 +38,38 @@ MIN_ACCEPTED_CLIP_SECONDS = 15
 MAX_ACCEPTED_CLIP_SECONDS = 60
 TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v6"
 TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 3
-TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = 600
+
+
+def _env_number(name: str, default: int) -> int:
+    """A positive integer from the environment, else ``default``.
+
+    The budgets below fit hosted models. A local model on a small GPU answers a
+    long window in minutes, so self-hosts raise them.
+    """
+    try:
+        value = int(os.getenv(name, ""))
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = _env_number("TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS", 600)
 # Long transcripts are analysed in overlapping windows so every part of the
 # source gets the model's full attention; candidates are then reranked together.
 ANALYSIS_WINDOW_SECONDS = 12 * 60
 ANALYSIS_WINDOW_OVERLAP_SECONDS = 2 * 60
 ANALYSIS_SINGLE_WINDOW_MAX_SECONDS = 15 * 60
-ANALYSIS_WINDOW_CONCURRENCY = 3
+ANALYSIS_WINDOW_CONCURRENCY = _env_number("ANALYSIS_WINDOW_CONCURRENCY", 3)
 ANALYSIS_WINDOW_SEGMENT_TARGET = "3-5"
 # Wall-clock budget for all windows together. Each window additionally keeps
 # its own TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS budget once it starts running.
-ANALYSIS_TOTAL_TIMEOUT_SECONDS = 1800
-RERANK_TIMEOUT_SECONDS = 240
+ANALYSIS_TOTAL_TIMEOUT_SECONDS = _env_number("ANALYSIS_TOTAL_TIMEOUT_SECONDS", 1800)
+RERANK_TIMEOUT_SECONDS = _env_number("RERANK_TIMEOUT_SECONDS", 240)
+# Model calls this process runs at once (0 = no limit). A server that answers one
+# request at a time (Ollama with OLLAMA_NUM_PARALLEL=1) queues the rest, and a
+# queued call would spend its whole time budget waiting. With a limit, a call's
+# budget starts only once it holds a slot.
+LLM_MAX_CONCURRENCY = int(os.getenv("LLM_MAX_CONCURRENCY", "0") or 0)
 CANDIDATE_DEDUPE_OVERLAP_RATIO = 0.5
 # How far a model timestamp may sit from a transcript line boundary and still be
 # snapped onto it instead of the whole clip being dropped.
@@ -1111,6 +1133,20 @@ def _is_transient_model_error(error: Exception) -> bool:
     return False
 
 
+_llm_slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+def _llm_slot() -> asyncio.Semaphore | contextlib.AbstractAsyncContextManager:
+    """This process's model-call slot, or a no-op when calls are unlimited."""
+    global _llm_slots
+    if LLM_MAX_CONCURRENCY <= 0:
+        return contextlib.nullcontext()
+    loop = asyncio.get_running_loop()
+    if _llm_slots is None or _llm_slots[0] is not loop:
+        _llm_slots = (loop, asyncio.Semaphore(LLM_MAX_CONCURRENCY))
+    return _llm_slots[1]
+
+
 async def _run_transcript_analysis(
     agent: Agent,
     prompt: str,
@@ -1124,6 +1160,11 @@ async def _run_transcript_analysis(
     """
     if timeout_seconds is None:
         timeout_seconds = TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS
+    async with _llm_slot():
+        return await _run_with_budget(agent, prompt, timeout_seconds)
+
+
+async def _run_with_budget(agent: Agent, prompt: str, timeout_seconds: float) -> Any:
     try:
         async with asyncio.timeout(timeout_seconds):
             for attempt in range(1, TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS + 1):

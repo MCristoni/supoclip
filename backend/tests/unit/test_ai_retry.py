@@ -126,3 +126,32 @@ async def test_entire_run_has_deadline(monkeypatch):
         await ai._run_transcript_analysis(agent, "prompt")
     assert cancelled.is_set()
     assert agent.run.await_count == 1
+
+
+async def test_queued_calls_start_their_budget_when_they_get_the_model(monkeypatch):
+    # Ollama with OLLAMA_NUM_PARALLEL=1 answers one call at a time; the second
+    # window must not spend its budget waiting behind the first.
+    monkeypatch.setattr(ai, "LLM_MAX_CONCURRENCY", 1)
+    monkeypatch.setattr(ai, "_llm_slots", None)
+    running, peak = 0, 0
+
+    async def answer(_prompt):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.06)
+        running -= 1
+        return SimpleNamespace(output="done")
+
+    agent = SimpleNamespace(run=answer)
+    results = await asyncio.gather(*(ai._run_transcript_analysis(agent, "p", timeout_seconds=0.1) for _ in range(3)))
+    assert [r.output for r in results] == ["done"] * 3
+    assert peak == 1
+
+
+def test_budgets_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("SOME_BUDGET", "1800")
+    assert ai._env_number("SOME_BUDGET", 600) == 1800
+    for bad in ("", "abc", "0", "-5"):
+        monkeypatch.setenv("SOME_BUDGET", bad)
+        assert ai._env_number("SOME_BUDGET", 600) == 600

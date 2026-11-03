@@ -3,9 +3,11 @@ import {
   captionGroups,
   captionAt,
   captionTransform,
+  displayCaptionAt,
+  displayGroups,
+  fadeVisibility,
   frameRect,
   hookRange,
-  mappedWords,
   outputSize,
   replaceWords,
   editDuration,
@@ -186,6 +188,12 @@ export function drawEditorFrame(
   ctx.filter = `brightness(${fx.brightness}%) contrast(${fx.contrast}%) saturate(${fx.saturation}%) blur(${(fx.blur * width) / 1080}px) hue-rotate(${fx.hue}deg)`;
   draw(frameRect(doc.framing, sourceWidth, sourceHeight, width, height));
   ctx.restore();
+  // Segment fades darken the picture only; B-roll and text stay on top, as in the export.
+  const visible = fadeVisibility(doc, time);
+  if (visible < 1) {
+    ctx.fillStyle = `rgba(0,0,0,${1 - visible})`;
+    ctx.fillRect(0, 0, width, height);
+  }
   if (broll && broll.alpha > 0 && broll.width > 0 && broll.height > 0) {
     // Fill the frame (cover), centred, as the export's scale+crop does.
     const scale = Math.max(width / broll.width, height / broll.height),
@@ -225,7 +233,7 @@ function drawCaptions(
 ) {
   let groups = groupCache.get(doc);
   if (!groups) {
-    groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
+    groups = displayGroups(doc);
     groupCache.set(doc, groups);
   }
   const original = groups.find(
@@ -327,7 +335,43 @@ function drawCaptions(
       x += textWidth + space;
     }
   });
+  const secondary = draftWords ? undefined : original[0].secondary;
+  if (secondary) {
+    // Bilingual: the translation sits under the line, smaller and without karaoke.
+    const small = Math.max(1, Math.round(size * SECONDARY_SCALE));
+    setAssFont(ctx, style.font, small);
+    const below = ((lines.length - 1) / 2) * size * 1.2 + size * 0.6 + small * 0.7;
+    const secondaryLines = wrapText(ctx, label(secondary), width - 120);
+    secondaryLines.forEach((line, index) => {
+      const y = below + index * small * 1.2;
+      if (look.backgroundColor) {
+        const w = ctx.measureText(line).width;
+        ctx.fillStyle = look.backgroundColor;
+        ctx.fillRect(-w / 2 - linePadding, y - small / 2 - linePadding, w + linePadding * 2, small + linePadding * 2);
+      } else if (outline) {
+        ctx.strokeStyle = look.outlineColor;
+        ctx.lineWidth = Math.max(1, Math.round(outline * SECONDARY_SCALE)) * 2;
+        ctx.strokeText(line, -ctx.measureText(line).width / 2, y);
+      }
+      ctx.fillStyle = style.color;
+      ctx.fillText(line, -ctx.measureText(line).width / 2, y);
+    });
+  }
   ctx.restore();
+}
+
+/** Bilingual translations, relative to the caption size; the server uses the same factor. */
+export const SECONDARY_SCALE = 0.72;
+function wrapText(ctx: CanvasRenderingContext2D, text: string, width: number) {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > width) { lines.push(line); line = word; }
+    else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
 }
 
 /** Split the title into one line, or two lines balanced around the middle. */
@@ -446,7 +490,7 @@ export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument
     const w = Math.max(...lines.map(line => ctx.measureText(line).width)) + pad * 2;
     return { x: x - w / 2, y: top - pad, width: w, height: lines.length * px * 1.2 + pad * 2 };
   }
-  const original = captionAt(doc, time);
+  const original = draft?.captionWords ? captionAt(doc, time) : displayCaptionAt(doc, time) ?? captionAt(doc, time);
   const group = draft?.captionWords ?? original;
   if (!original || !group?.length || !doc.captions.enabled) return null;
   const transform = captionTransform(doc, original);

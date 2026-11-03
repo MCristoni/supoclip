@@ -9,6 +9,7 @@ import {
   Crop,
   Highlighter,
   Info,
+  Languages,
   Palette,
   Play,
   Plus,
@@ -35,9 +36,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   DEFAULT_EFFECTS,
   captionAt,
+  captionGroups,
   captionKey,
+  captionLineText,
   captionTransform,
   clamp,
+  mappedWords,
   replaceWords,
   setCaptionVisualSize,
   textTransform,
@@ -50,6 +54,7 @@ import {
 import { cn } from "@/lib/utils";
 import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
 import { BRollPanel } from "./broll-panel";
+import { editorRequest } from "./use-editor";
 export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects";
 
 const TABS = [
@@ -371,6 +376,7 @@ export function Inspector({
                 </Button>
               </div>
             </Section>
+            <TranslationSection doc={doc} update={update} endpoint={endpoint} seek={seek} />
             <Section
               title={t("captions.hookTitle")}
               description={t("captions.hookDescription")}
@@ -868,5 +874,148 @@ export function Inspector({
         </div>
       </Tabs>
     </Panel>
+  );
+}
+
+/** Target languages, named in English for the model and natively for the list. */
+const TRANSLATION_LANGUAGES = [
+  ["Portuguese (Brazil)", "Português (Brasil)"],
+  ["English", "English"],
+  ["Spanish", "Español"],
+  ["French", "Français"],
+  ["German", "Deutsch"],
+  ["Italian", "Italiano"],
+  ["Japanese", "日本語"],
+  ["Korean", "한국어"],
+  ["Chinese (Simplified)", "中文（简体）"],
+  ["Russian", "Русский"],
+  ["Arabic", "العربية"],
+  ["Hindi", "हिन्दी"],
+] as const;
+
+/** AI translation of the caption lines, with a toggle between original, translated and both. */
+function TranslationSection({
+  doc,
+  update,
+  endpoint,
+  seek,
+}: {
+  doc: EditDocument;
+  update: Props["update"];
+  endpoint: string;
+  seek: (value: number) => void;
+}) {
+  const t = useTranslations("editor");
+  const translation = doc.captionTranslation;
+  const [language, setLanguage] = useState<string>(translation?.language ?? TRANSLATION_LANGUAGES[0][0]);
+  const [busy, setBusy] = useState(false);
+  const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
+  const sources = new Map(doc.words.map((word) => [word.id, word.start]));
+  const missing = translation ? groups.filter((group) => !translation.lines[captionLineText(group)]).length : groups.length;
+  const translate = async () => {
+    setBusy(true);
+    try {
+      const data = await editorRequest<{ lines: Record<string, string> }>(`${endpoint}/translate`, "POST", { document: doc, language });
+      update((current) => {
+        const previous = current.captionTranslation;
+        const keep = previous?.language === language ? previous.lines : {};
+        return {
+          ...current,
+          captionTranslation: {
+            language,
+            display: previous && previous.display !== "original" ? previous.display : "translated",
+            lines: { ...keep, ...data.lines },
+          },
+        };
+      });
+      toast.success(t("captions.translated", { count: Object.keys(data.lines).length }));
+    } catch (e) {
+      toast.error(e instanceof Error ? editorMessage(t, e.message) : t("captions.translateFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setDisplay = (display: string) =>
+    display && translation && update((current) => ({ ...current, captionTranslation: { ...translation, display: display as typeof translation.display } }));
+  const setLine = (key: string, text: string) =>
+    translation && update(
+      (current) => ({ ...current, captionTranslation: { ...translation, lines: { ...translation.lines, [key]: text } } }),
+      `translation:${key}`,
+    );
+  return (
+    <Section title={t("captions.translateTitle")} description={t("captions.translateDescription")}>
+      <div className="flex gap-2">
+        <Select value={language} onValueChange={setLanguage}>
+          <SelectTrigger aria-label={t("captions.translateLanguage")} className="min-w-0 flex-1">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {TRANSLATION_LANGUAGES.map(([value, name]) => (
+              <SelectItem key={value} value={value}>{name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button size="sm" className="h-9" disabled={busy || !groups.length} onClick={() => void translate()}>
+          <Languages />
+          {busy
+            ? t("captions.translating")
+            : translation?.language === language && missing
+              ? t("captions.translateMissing", { count: missing })
+              : t("captions.translate")}
+        </Button>
+      </div>
+      {translation && (
+        <>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            className="w-full"
+            value={translation.display}
+            onValueChange={setDisplay}
+            aria-label={t("captions.translateDisplay")}
+          >
+            {(["original", "translated", "bilingual"] as const).map((display) => (
+              <ToggleGroupItem key={display} value={display} className="flex-1 text-xs">
+                {t(`captions.display.${display}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <div className="space-y-2" role="list" aria-label={t("captions.translateLines")}>
+            {groups.map((group) => {
+              const key = captionLineText(group);
+              return (
+                <div key={`${group[0].id}-${group[0].start}`} role="listitem" className="space-y-1">
+                  <button
+                    type="button"
+                    className="block w-full truncate text-left text-xs text-muted-foreground hover:text-foreground"
+                    title={key}
+                    onClick={() => seek(sources.get(group[0].id) ?? 0)}
+                  >
+                    {key}
+                  </button>
+                  <Input
+                    aria-label={t("captions.translationOf", { text: key })}
+                    placeholder={t("captions.translationPlaceholder")}
+                    maxLength={960}
+                    value={translation.lines[key] ?? ""}
+                    onChange={(e) => setLine(key, e.target.value)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={() => update((current) => ({ ...current, captionTranslation: null }))}
+          >
+            <Trash2 />
+            {t("captions.translateRemove")}
+          </Button>
+        </>
+      )}
+    </Section>
   );
 }

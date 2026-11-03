@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   editDuration,
+  hasTimeEffects,
   outputSize,
   timecode,
   type EditDocument,
@@ -245,12 +246,17 @@ export function ExportPanel({
       id: "browser",
       Icon: Monitor,
       title: t("export.onDevice"),
-      detail: browserSupport
-        ? t(`export.browser.${browserSupport.kind}`)
-        : t("export.checking"),
-      disabled: busy || !browserSupport?.supported,
+      // Speed changes and fades are rendered by the server only.
+      detail: hasTimeEffects(doc)
+        ? t("export.browser.timeEffects")
+        : browserSupport
+          ? t(`export.browser.${browserSupport.kind}`)
+          : t("export.checking"),
+      disabled: busy || !browserSupport?.supported || hasTimeEffects(doc),
     },
   ];
+  // A draft can gain speed/fades after the browser mode was picked.
+  if (mode === "browser" && hasTimeEffects(doc) && !busy) setMode("server");
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[90vh] gap-5 overflow-y-auto sm:max-w-lg">

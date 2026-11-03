@@ -99,7 +99,25 @@
     "wordStart": "Word {n} start",
     "wordEnd": "Word {n} end",
     "newWord": "New",
-    "addWord": "Add word at playhead"
+    "addWord": "Add word at playhead",
+    "translateTitle": "AI translation",
+    "translateDescription": "Translate the captions with the local model. You can correct each line below.",
+    "translateLanguage": "Translation language",
+    "translate": "Translate",
+    "translateMissing": "Translate {count} new lines",
+    "translating": "Translating…",
+    "translated": "{count} lines translated",
+    "translateFailed": "Could not translate the captions",
+    "translateDisplay": "Captions to show",
+    "display": {
+      "original": "Original",
+      "translated": "Translated",
+      "bilingual": "Both"
+    },
+    "translateLines": "Translated lines",
+    "translationOf": "Translation of “{text}”",
+    "translationPlaceholder": "No translation yet",
+    "translateRemove": "Remove translation"
   },
   "framing": {
     "title": "Framing",
@@ -205,7 +223,17 @@
       "unmute": "Unmute"
     },
     "hookStart": "Title start, seconds",
-    "hookEnd": "Title end, seconds"
+    "hookEnd": "Title end, seconds",
+    "speed": "Segment speed",
+    "fadeIn": "In",
+    "fadeOut": "Out",
+    "fadeInLabel": "Fade in from black",
+    "fadeOutLabel": "Fade out to black",
+    "noFade": "None",
+    "addTransition": "Fade into the next segment",
+    "removeTransition": "Remove the fade into the next segment",
+    "captionStart": "Start of “{text}”",
+    "captionEnd": "End of “{text}”"
   },
   "export": {
     "exported": "Video exported",
@@ -228,7 +256,8 @@
     "browser": {
       "background": "Use background export",
       "mp4": "MP4 · keep this editor open",
-      "opus": "MP4 · Opus audio"
+      "opus": "MP4 · Opus audio",
+      "timeEffects": "Speed changes and fades render in the background only."
     },
     "title": "Ready for the feed",
     "description": "Export your current edit. Background exports keep running when you leave.",

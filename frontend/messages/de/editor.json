@@ -99,7 +99,25 @@
     "wordStart": "Start von Wort {n}",
     "wordEnd": "Ende von Wort {n}",
     "newWord": "Neu",
-    "addWord": "Wort an der Abspielposition hinzufügen"
+    "addWord": "Wort an der Abspielposition hinzufügen",
+    "translateTitle": "KI-Übersetzung",
+    "translateDescription": "Übersetzt die Untertitel mit dem lokalen Modell. Jede Zeile lässt sich unten korrigieren.",
+    "translateLanguage": "Zielsprache",
+    "translate": "Übersetzen",
+    "translateMissing": "{count} neue Zeilen übersetzen",
+    "translating": "Wird übersetzt…",
+    "translated": "{count} Zeilen übersetzt",
+    "translateFailed": "Die Untertitel konnten nicht übersetzt werden",
+    "translateDisplay": "Angezeigte Untertitel",
+    "display": {
+      "original": "Original",
+      "translated": "Übersetzt",
+      "bilingual": "Beide"
+    },
+    "translateLines": "Übersetzte Zeilen",
+    "translationOf": "Übersetzung von „{text}“",
+    "translationPlaceholder": "Noch keine Übersetzung",
+    "translateRemove": "Übersetzung entfernen"
   },
   "framing": {
     "title": "Bildausschnitt",
@@ -205,7 +223,17 @@
       "unmute": "Ton an"
     },
     "hookStart": "Titelanfang, Sekunden",
-    "hookEnd": "Titelende, Sekunden"
+    "hookEnd": "Titelende, Sekunden",
+    "speed": "Segmentgeschwindigkeit",
+    "fadeIn": "Ein",
+    "fadeOut": "Aus",
+    "fadeInLabel": "Aus Schwarz einblenden",
+    "fadeOutLabel": "Nach Schwarz ausblenden",
+    "noFade": "Kein",
+    "addTransition": "In das nächste Segment überblenden",
+    "removeTransition": "Überblendung ins nächste Segment entfernen",
+    "captionStart": "Beginn von „{text}“",
+    "captionEnd": "Ende von „{text}“"
   },
   "export": {
     "exported": "Video exportiert",
@@ -228,7 +256,8 @@
     "browser": {
       "background": "Hintergrundexport verwenden",
       "mp4": "MP4 · lass diesen Editor offen",
-      "opus": "MP4 · Opus-Audio"
+      "opus": "MP4 · Opus-Audio",
+      "timeEffects": "Geschwindigkeitsänderungen und Blenden werden nur im Hintergrund gerendert."
     },
     "title": "Bereit für den Feed",
     "description": "Exportiere deine aktuelle Bearbeitung. Hintergrundexporte laufen weiter, wenn du gehst.",

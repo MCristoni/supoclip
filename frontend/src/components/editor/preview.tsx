@@ -35,6 +35,7 @@ import {
   frameRect,
   outputSize,
   outputTime,
+  speedOf,
   timecode,
   type BRollFootage,
   type EditDocument,
@@ -145,15 +146,17 @@ export function Preview({
       .then(() => setFontError(false))
       .catch(() => setFontError(true));
   }, [doc.captions.font]);
+  const segmentSpeed = speedOf(doc.segments[segmentIndex] ?? doc.segments[0]);
   useEffect(() => {
     const video = videoRef.current;
     if (video) {
       video.muted = doc.muted;
-      video.playbackRate = rate;
+      // The segment's own speed on top of the preview rate; the browser keeps the pitch.
+      video.playbackRate = rate * segmentSpeed;
     }
     if (audioRef.current)
       audioRef.current.gain.gain.value = doc.muted ? 0 : doc.volume;
-  }, [doc.volume, doc.muted, rate, videoRef]);
+  }, [doc.volume, doc.muted, rate, segmentSpeed, videoRef]);
   useEffect(() => {
     const video = videoRef.current;
     if (video) {
@@ -197,11 +200,13 @@ export function Preview({
             if (!player.paused) player.pause();
             continue;
           }
-          const wanted = active.offset + sourceTime - active.start;
+          // Footage plays at normal speed over a sped-up or slowed segment, as in the export.
+          const speed = speedOf(segment);
+          const wanted = active.offset + (sourceTime - active.start) / speed;
           // Paused scrubbing seeks precisely; playback only corrects real drift.
           if (Math.abs(player.currentTime - wanted) > (video.paused ? 0.04 : 0.3))
             player.currentTime = wanted;
-          player.playbackRate = video.playbackRate;
+          player.playbackRate = video.playbackRate / speed;
           if (!video.paused && player.paused) void player.play().catch(() => {});
           if (video.paused && !player.paused) player.pause();
           if (player.readyState >= 2)

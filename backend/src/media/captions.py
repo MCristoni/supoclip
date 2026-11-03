@@ -77,12 +77,14 @@ CAPTION_MAX_GAP_SECONDS = 1.0
 
 
 def caption_line_starts(words, size):
-    """Index where each caption line starts: at most `size` words, and a new line after a pause."""
+    """Index where each caption line starts: at most `size` words, a new line after a
+    pause, and wherever a word asks for one (each translated line)."""
     starts = []
     for index, word in enumerate(words):
         if (
             not starts
             or index - starts[-1] >= size
+            or word.get("break_before")
             or float(word["start"]) - float(words[index - 1]["end"]) > CAPTION_MAX_GAP_SECONDS
         ):
             starts.append(index)
@@ -727,9 +729,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         prefix = line_prefix(chunk_scale)
         entrance_tags = line_entrance(chunk_scale)
         outline_px, shadow_px, box_bord = original_geometry
+        # Bilingual editor captions: the translation sits under the line, smaller and
+        # without karaoke. ASS overrides use braces and backslashes, so drop them.
+        secondary = str(chunk[0].get("secondary") or "").translate({ord("{"): "(", ord("}"): ")", ord("\\"): "/"})
         line = sum(1 for s in line_starts if s <= chunk_start) - 1
         placement = (caption_placements[line]
                      if caption_placements and line < len(caption_placements) else None)
+        line_px = placement["font_px"] if placement is not None else font_px
+        if secondary:
+            from ..editor_document import SECONDARY_SCALE
+
+            shown = secondary.upper() if uppercase else secondary
+            secondary = f"\\N{{\\fs{max(1, round(line_px * SECONDARY_SCALE))}\\c{primary}}}{shown}"
         if placement is not None:
             px = placement["font_px"]
             outline_px = max(base_stroke, round(px * base_stroke / 26)) if has_outline else 0
@@ -758,7 +769,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 # once per word.
                 entrance = f"{{{entrance_tags}}}" if (entrance_tags and local_i == 0) else ""
                 events.append(
-                    f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{entrance}{line}"
+                    f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{entrance}{line}{secondary}"
                 )
         else:
             start = float(chunk[0]["start"])
@@ -786,7 +797,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     f"\\t({rise},{settle},\\fscx{full}\\fscy{full})}}"
                 )
             events.append(
-                f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{effect}{chunk_text}"
+                f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{effect}{chunk_text}{secondary}"
             )
 
     all_events = hook_events + events

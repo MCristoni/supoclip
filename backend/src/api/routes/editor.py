@@ -488,6 +488,51 @@ async def broll_suggest(
     return {"broll": suggestions}
 
 
+@router.post("/{task_id}/clips/{clip_id}/editor/translate")
+async def translate_captions(
+    task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """AI translation of the draft's caption lines, keyed by each original line's text.
+
+    Lines the draft already has in this language are skipped, so a second request only
+    fills in lines added or edited since.
+    """
+    from ...ai import translate_caption_lines
+    from ...editor_document import caption_line_text, mapped_words
+    from ...media.captions import caption_line_starts
+
+    payload = await _read_json_object(request)
+    language = str(payload.get("language") or "").strip()
+    if not 1 <= len(language) <= 60:
+        raise HTTPException(400, "Choose a translation language")
+    _, directory = await context(request, db, task_id, clip_id)
+    state = read_state(directory)
+    if state["status"] != "ready":
+        raise HTTPException(409, "Wait for the editor preview to finish preparing")
+    try:
+        document = EditDocument.model_validate(payload.get("document")).validate_duration(state["duration"])
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(400, str(exc))
+    words = mapped_words(document)
+    starts = caption_line_starts(words, document.captions.wordsPerLine)
+    lines = list(dict.fromkeys(
+        caption_line_text(words[index:starts[line + 1] if line + 1 < len(starts) else len(words)])
+        for line, index in enumerate(starts)
+    ))
+    previous = document.captionTranslation
+    existing = previous.lines if previous is not None and previous.language == language else {}
+    pending = [line for line in lines if not existing.get(line, "").strip()]
+    if len(pending) > 600:
+        raise HTTPException(400, "Too many caption lines to translate at once")
+    if not pending:
+        return {"lines": {}}
+    try:
+        translated = await translate_caption_lines(pending, language)
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc))
+    return {"lines": dict(zip(pending, translated))}
+
+
 @router.get("/{task_id}/clips/{clip_id}/editor/broll/footage/{video_id}/{size}")
 async def broll_footage(
     task_id: str,

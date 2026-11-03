@@ -99,7 +99,25 @@
     "wordStart": "Início da palavra {n}",
     "wordEnd": "Fim da palavra {n}",
     "newWord": "Nova",
-    "addWord": "Adicionar palavra no cursor"
+    "addWord": "Adicionar palavra no cursor",
+    "translateTitle": "Tradução por IA",
+    "translateDescription": "Traduz as legendas com o modelo local. Dá para corrigir cada linha abaixo.",
+    "translateLanguage": "Idioma da tradução",
+    "translate": "Traduzir",
+    "translateMissing": "Traduzir {count} linhas novas",
+    "translating": "Traduzindo…",
+    "translated": "{count} linhas traduzidas",
+    "translateFailed": "Não foi possível traduzir as legendas",
+    "translateDisplay": "Legendas exibidas",
+    "display": {
+      "original": "Original",
+      "translated": "Traduzida",
+      "bilingual": "Ambas"
+    },
+    "translateLines": "Linhas traduzidas",
+    "translationOf": "Tradução de “{text}”",
+    "translationPlaceholder": "Ainda sem tradução",
+    "translateRemove": "Remover tradução"
   },
   "framing": {
     "title": "Enquadramento",
@@ -205,7 +223,17 @@
       "unmute": "Ativar som"
     },
     "hookStart": "Início do título, segundos",
-    "hookEnd": "Fim do título, segundos"
+    "hookEnd": "Fim do título, segundos",
+    "speed": "Velocidade do segmento",
+    "fadeIn": "Entrada",
+    "fadeOut": "Saída",
+    "fadeInLabel": "Fade de entrada a partir do preto",
+    "fadeOutLabel": "Fade de saída para o preto",
+    "noFade": "Sem",
+    "addTransition": "Fade para o próximo segmento",
+    "removeTransition": "Remover o fade para o próximo segmento",
+    "captionStart": "Início de “{text}”",
+    "captionEnd": "Fim de “{text}”"
   },
   "export": {
     "exported": "Vídeo exportado",
@@ -228,7 +256,8 @@
     "browser": {
       "background": "Use a exportação em segundo plano",
       "mp4": "MP4 · mantenha este editor aberto",
-      "opus": "MP4 · áudio Opus"
+      "opus": "MP4 · áudio Opus",
+      "timeEffects": "Mudanças de velocidade e fades só são renderizados em segundo plano."
     },
     "title": "Pronto para o feed",
     "description": "Exporte sua edição atual. As exportações em segundo plano continuam quando você sai.",

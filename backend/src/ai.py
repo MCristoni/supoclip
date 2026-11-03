@@ -1732,3 +1732,88 @@ async def get_most_relevant_parts_by_transcript(
 def get_most_relevant_parts_sync(transcript: str) -> TranscriptAnalysis:
     """Synchronous wrapper for the async function."""
     return asyncio.run(get_most_relevant_parts_by_transcript(transcript))
+
+
+class CaptionTranslationResult(BaseModel):
+    lines: List[str] = Field(
+        description="The translated caption lines: exactly one per input line, in the same order"
+    )
+
+
+caption_translation_system_prompt = """You translate short-form video captions.
+
+You get numbered caption lines and a target language. Return exactly one translated
+line per input line, in the same order, so line N of your answer translates line N.
+Never merge, split, drop or reorder lines, even when a line is a fragment of a sentence
+that continues on the next line.
+
+Write natural, spoken subtitles that a native speaker would say: keep names, numbers,
+brand names and the meaning of slang and swearing, and keep each line about as short as
+the original. Do not add quotes, numbering, explanations or notes."""
+
+_translation_agent: Optional[Agent[None, CaptionTranslationResult]] = None
+_translation_agent_signature: Optional[tuple[str | None, ...]] = None
+CAPTION_TRANSLATION_TIMEOUT_SECONDS = 180
+CAPTION_TRANSLATION_BATCH_LINES = 30
+
+
+def get_translation_agent() -> Agent[None, CaptionTranslationResult]:
+    global _translation_agent, _translation_agent_signature
+    runtime_config = get_config()
+    model_name = runtime_config.llm
+    signature = (
+        model_name,
+        runtime_config.openai_api_key,
+        runtime_config.openrouter_api_key,
+        runtime_config.openrouter_fallback_model,
+        runtime_config.google_api_key,
+        runtime_config.anthropic_api_key,
+        runtime_config.ollama_base_url,
+        runtime_config.ollama_api_key,
+    )
+    if _translation_agent is None or _translation_agent_signature != signature:
+        apply_settings_to_process_env(runtime_config.as_runtime_settings())
+        config_error = _get_missing_llm_key_error(model_name, runtime_config)
+        if config_error:
+            raise RuntimeError(config_error)
+        _translation_agent = Agent[None, CaptionTranslationResult](
+            model=_build_transcript_model(runtime_config, model_name),
+            output_type=NativeOutput(CaptionTranslationResult, strict=True)
+            if _uses_native_output(model_name)
+            else CaptionTranslationResult,
+            system_prompt=caption_translation_system_prompt,
+            output_retries=2,
+        )
+        _translation_agent_signature = signature
+    return _translation_agent
+
+
+async def translate_caption_lines(lines: List[str], language: str) -> List[str]:
+    """Translate caption lines with the configured LLM, keeping one output per input line.
+
+    Lines go in batches so a small local model keeps count; a batch whose answer has
+    the wrong number of lines is asked once more before giving up.
+    """
+    translated: List[str] = []
+    for first in range(0, len(lines), CAPTION_TRANSLATION_BATCH_LINES):
+        batch = lines[first:first + CAPTION_TRANSLATION_BATCH_LINES]
+        prompt = (
+            f"Target language: {language}\n"
+            f"Translate these {len(batch)} caption lines. Answer with exactly {len(batch)} lines.\n\n"
+            + "\n".join(f"{n}. {line}" for n, line in enumerate(batch, 1))
+        )
+        for attempt in range(2):
+            result = await _run_transcript_analysis(
+                get_translation_agent(), prompt, timeout_seconds=CAPTION_TRANSLATION_TIMEOUT_SECONDS
+            )
+            # Small models sometimes echo the numbering.
+            answer = [re.sub(r"^\s*\d+\s*[.):-]\s*", "", line).strip() for line in result.output.lines]
+            if len(answer) == len(batch):
+                translated += answer
+                break
+            logger.warning(
+                "Caption translation returned %d lines for %d (attempt %d)", len(answer), len(batch), attempt + 1
+            )
+        else:
+            raise RuntimeError("The model returned the wrong number of translated lines. Try again.")
+    return translated

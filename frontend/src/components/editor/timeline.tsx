@@ -3,11 +3,13 @@ import {
   ArrowLeft,
   ArrowRight,
   AudioLines,
+  Blend,
   Captions,
   Clapperboard,
   CaptionsOff,
   Copy,
   Film,
+  Gauge,
   Scissors,
   Trash2,
   Type,
@@ -21,6 +23,7 @@ import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
   captionGroups,
@@ -31,9 +34,13 @@ import {
   mappedBroll,
   mappedWords,
   outputTime,
+  MAX_FADE,
   placeBrollOnTimeline,
   replaceCaptionGroup,
+  retimeCaptionGroup,
+  segmentLength,
   sequence,
+  speedOf,
   splitSegment,
   timecode,
   uid,
@@ -67,6 +74,11 @@ interface Props {
 }
 
 const MIN_SEGMENT = 0.04;
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const FADES = [0, 0.25, 0.5, 1, 1.5, 2].filter((fade) => fade <= MAX_FADE);
+/** A dip to black between two segments: this one fades out, the next fades in. */
+const TRANSITION_SECONDS = 0.3;
+const CAPTION_NUDGE = 0.05;
 const TRACK = {
   video: "h-12 [@media(max-height:780px)]:h-10",
   broll: "h-8",
@@ -187,18 +199,18 @@ export function Timeline({
   const scrubbing = { onPointerDown: startScrub, onPointerMove: moveScrub, onPointerUp: endScrub, onPointerCancel: endScrub };
 
   // Trim a clip by dragging its edge; the clips after it ripple.
-  const trim = useRef<{ id: string; edge: "start" | "end"; x: number; start: number; end: number; scale: number } | null>(null);
+  const trim = useRef<{ id: string; edge: "start" | "end"; x: number; start: number; end: number; scale: number; speed: number } | null>(null);
   const beginTrim = (e: React.PointerEvent, segmentIndex: number, edge: "start" | "end") => {
     e.stopPropagation();
     const segment = doc.segments[segmentIndex];
     select(segmentIndex);
-    trim.current = { id: segment.id, edge, x: e.clientX, start: segment.start, end: segment.end, scale: secondsPerPixel() };
+    trim.current = { id: segment.id, edge, x: e.clientX, start: segment.start, end: segment.end, scale: secondsPerPixel(), speed: speedOf(segment) };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const moveTrim = (e: React.PointerEvent) => {
     const d = trim.current;
     if (!d) return;
-    const delta = (e.clientX - d.x) * d.scale;
+    const delta = (e.clientX - d.x) * d.scale * d.speed;
     update(
       (current) => ({
         ...current,
@@ -215,6 +227,52 @@ export function Timeline({
   };
 
   const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
+
+  // Drag a caption line to move it in time, or its edges to stretch it.
+  const captionDrag = useRef<{ document: EditDocument; id: string; start: number; mode: "move" | "start" | "end"; x: number; scale: number; group: string } | null>(null);
+  const beginCaptionDrag = (group: (typeof groups)[number], mode: "move" | "start" | "end", x = 0) => {
+    pause();
+    captionDrag.current = { document: doc, id: group[0].id, start: group[0].start, mode, x, scale: secondsPerPixel(), group: `gesture:${uid()}` };
+  };
+  const dragCaption = (dx: number) => {
+    const from = captionDrag.current;
+    if (!from) return;
+    update(() => retimeCaptionGroup(from.document, from.id, from.start, from.mode, dx * from.scale, asset.duration), from.group);
+  };
+  const nudgeCaption = (group: (typeof groups)[number], mode: "start" | "end", seconds: number) => {
+    pause();
+    update((current) => retimeCaptionGroup(current, group[0].id, group[0].start, mode, seconds, asset.duration));
+  };
+
+  // Speed and fades of the selected segment; a fade never outlasts its segment.
+  const setSegment = (change: { speed?: number; fadeIn?: number; fadeOut?: number }, segmentId = active.id) =>
+    update((current) => ({
+      ...current,
+      segments: current.segments.map((s) => {
+        if (s.id !== segmentId) return s;
+        const next = { ...s, ...change };
+        const length = segmentLength(next);
+        const fadeIn = Math.min(next.fadeIn ?? 0, length),
+          fadeOut = Math.min(next.fadeOut ?? 0, length - fadeIn);
+        return { ...next, speed: next.speed === 1 ? undefined : next.speed, fadeIn: fadeIn || undefined, fadeOut: fadeOut || undefined };
+      }),
+    }));
+  const following = doc.segments[index + 1];
+  const transitionOn = !!active.fadeOut && !!following?.fadeIn;
+  const toggleTransition = () => {
+    if (!following) return;
+    const seconds = transitionOn ? 0 : TRANSITION_SECONDS;
+    update((current) => ({
+      ...current,
+      segments: current.segments.map((s) =>
+        s.id === active.id
+          ? { ...s, fadeOut: Math.min(seconds, segmentLength(s) - (s.fadeIn ?? 0)) || undefined }
+          : s.id === following.id
+            ? { ...s, fadeIn: Math.min(seconds, segmentLength(s) - (s.fadeOut ?? 0)) || undefined }
+            : s,
+      ),
+    }));
+  };
   const pieces = mappedBroll(doc);
   const step = rulerStep(total / zoom);
   // Labels too close to the end would be clipped by the card edge.
@@ -282,6 +340,45 @@ export function Timeline({
           onClick={() => move(1)}
         >
           <ArrowRight />
+        </ToolButton>
+        <Separator orientation="vertical" className="mx-1.5 !h-4" />
+        <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t("timeline.speed")}>
+          <Gauge className="size-3.5" aria-hidden />
+          <Select value={String(speedOf(active))} onValueChange={(value) => setSegment({ speed: Number(value) })}>
+            <SelectTrigger size="sm" aria-label={t("timeline.speed")} className="h-7 w-[4.25rem] border-0 bg-stone-100 px-2 text-xs shadow-none dark:bg-stone-900">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SPEEDS.map((speed) => (
+                <SelectItem key={speed} value={String(speed)}>{`${speed}x`}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+        {(["fadeIn", "fadeOut"] as const).map((edge) => (
+          <label key={edge} className="flex items-center gap-1 text-xs text-muted-foreground">
+            {t(`timeline.${edge}`)}
+            <Select value={String(active[edge] ?? 0)} onValueChange={(value) => setSegment({ [edge]: Number(value) })}>
+              <SelectTrigger size="sm" aria-label={t(`timeline.${edge}Label`)} className="h-7 w-[4.25rem] border-0 bg-stone-100 px-2 text-xs shadow-none dark:bg-stone-900">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[...new Set([...FADES, active[edge] ?? 0])].sort((a, b) => a - b).map((fade) => (
+                  <SelectItem key={fade} value={String(fade)}>{fade ? `${fade}s` : t("timeline.noFade")}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+        ))}
+        <ToolButton
+          label={t(transitionOn ? "timeline.removeTransition" : "timeline.addTransition")}
+          size="icon-sm"
+          disabled={!following}
+          aria-pressed={transitionOn}
+          className={cn(transitionOn && "bg-accent text-foreground")}
+          onClick={toggleTransition}
+        >
+          <Blend />
         </ToolButton>
         <Separator orientation="vertical" className="mx-1.5 !h-4" />
         {(["in", "out"] as const).map((edge) => (
@@ -438,8 +535,22 @@ export function Timeline({
                     }}
                   >
                     <Filmstrip url={`${endpoint}/media/thumbnails.jpg`} start={item.segment.start} end={item.segment.end} duration={asset.duration} />
+                    {(["fadeIn", "fadeOut"] as const).map((edge) =>
+                      item.segment[edge] ? (
+                        <span
+                          key={edge}
+                          aria-hidden
+                          className={cn(
+                            "pointer-events-none absolute inset-y-0 from-black/70 to-transparent",
+                            edge === "fadeIn" ? "left-0 bg-gradient-to-r" : "right-0 bg-gradient-to-l",
+                          )}
+                          style={{ width: `${(item.segment[edge]! / length) * 100}%` }}
+                        />
+                      ) : null,
+                    )}
                     <span className="pointer-events-none absolute bottom-1 left-2.5 max-w-[calc(100%-1.25rem)] truncate rounded bg-black/55 px-1.5 py-px text-[10px] font-medium text-white backdrop-blur-sm">
                       {t("timeline.segment", { n: item.index + 1 })}
+                      {speedOf(item.segment) !== 1 && ` · ${speedOf(item.segment)}x`}
                     </span>
                     {(["start", "end"] as const).map((edge) => (
                       <span
@@ -478,22 +589,69 @@ export function Timeline({
             />
             {hook && <HookTrack doc={doc} pause={pause} seek={seekOut} update={update} onDraft={onTextDraft} secondsPerPixel={secondsPerPixel} />}
             <div className={cn("relative", TRACK.captions, !doc.captions.enabled && "opacity-40")} {...scrubbing}>
-              {groups.map((group) => (
-                <InlineText
-                  key={`${group[0].id}-${group[0].start}`}
-                  value={group.map(w => w.text).join(" ")}
-                  label={t("timeline.tracks.captions")}
-                  maxLength={960}
-                  className="absolute inset-y-0 overflow-hidden rounded-md bg-stone-100 px-1.5 text-left text-[11px] leading-7 text-stone-600 transition-colors hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300"
-                  style={{ left: pct(group[0].start), width: pct(Math.max(0.05, group[group.length - 1].end - group[0].start)) }}
-                  title={group.map((w) => w.text).join(" ")}
-                  onBegin={() => { pause(); seekOut(group[0].start + 0.001); }}
-                  onDraft={text => onTextDraft(text === null ? undefined : prepareTextDraft(doc, group[0].start, "captions", text))}
-                  onCommit={text => update(current => replaceCaptionGroup(current, group.map(word => word.id), text, asset.duration))}
-                >
-                  <span className="block truncate">{group.map((w) => w.text).join(" ")}</span>
-                </InlineText>
-              ))}
+              {groups.map((group) => {
+                const start = group[0].start,
+                  end = group[group.length - 1].end,
+                  text = group.map((w) => w.text).join(" ");
+                return (
+                  <div
+                    key={`${group[0].id}-${start}`}
+                    className="group/caption absolute inset-y-0"
+                    style={{ left: pct(start), width: pct(Math.max(0.05, end - start)) }}
+                  >
+                    <InlineText
+                      value={text}
+                      label={t("timeline.tracks.captions")}
+                      maxLength={960}
+                      className="absolute inset-0 h-full w-full cursor-grab overflow-hidden rounded-md bg-stone-100 px-1.5 text-left text-[11px] leading-7 text-stone-600 transition-colors hover:bg-stone-200 active:cursor-grabbing dark:bg-stone-800 dark:text-stone-300"
+                      title={`${text} · ${timecode(start)} – ${timecode(end)}`}
+                      onBegin={() => { pause(); seekOut(start + 0.001); }}
+                      onDraft={text => onTextDraft(text === null ? undefined : prepareTextDraft(doc, start, "captions", text))}
+                      onCommit={text => update(current => replaceCaptionGroup(current, group.map(word => word.id), text, asset.duration))}
+                      onMoveStart={() => beginCaptionDrag(group, "move")}
+                      onMove={(dx) => dragCaption(dx)}
+                    >
+                      <span className="block truncate">{text}</span>
+                    </InlineText>
+                    {(["start", "end"] as const).map((edge) => (
+                      <div
+                        key={edge}
+                        role="slider"
+                        tabIndex={0}
+                        aria-label={t(edge === "start" ? "timeline.captionStart" : "timeline.captionEnd", { text })}
+                        aria-orientation="horizontal"
+                        aria-valuemin={0}
+                        aria-valuemax={total}
+                        aria-valuenow={edge === "start" ? start : end}
+                        aria-valuetext={timecode(edge === "start" ? start : end)}
+                        className={cn(
+                          "absolute inset-y-0 z-10 w-2 touch-none cursor-ew-resize rounded-sm opacity-0 outline-none transition-opacity group-hover/caption:opacity-100 hover:bg-foreground/30 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
+                          edge === "start" ? "left-0" : "right-0",
+                        )}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          beginCaptionDrag(group, edge, e.clientX);
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        }}
+                        onPointerMove={(e) => {
+                          const from = captionDrag.current;
+                          if (from && e.buttons & 1) dragCaption(e.clientX - from.x);
+                        }}
+                        onPointerUp={() => (captionDrag.current = null)}
+                        onPointerCancel={() => (captionDrag.current = null)}
+                        onLostPointerCapture={() => (captionDrag.current = null)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          nudgeCaption(group, edge, (e.key === "ArrowLeft" ? -1 : 1) * CAPTION_NUDGE * (e.shiftKey ? 10 : 1));
+                        }}
+                      />
+                    ))}
+                  </div>
+                );
+              })}
             </div>
             <div className={cn("relative", TRACK.audio, doc.muted && "opacity-40")} {...scrubbing}>
               {asset.hasAudio &&

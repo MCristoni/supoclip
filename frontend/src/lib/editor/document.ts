@@ -2,6 +2,11 @@ export interface Segment {
   id: string;
   start: number;
   end: number;
+  /** Playback speed, 0.5–2; absent means 1. The segment lasts (end - start) / speed in the edit. */
+  speed?: number;
+  /** Fade from and to black, in edit seconds; absent means none. */
+  fadeIn?: number;
+  fadeOut?: number;
 }
 export interface CaptionWord {
   id: string;
@@ -9,6 +14,16 @@ export interface CaptionWord {
   end: number;
   text: string;
   highlight: boolean;
+  /** Display-only: start a new caption line here (each translated line). */
+  breakBefore?: boolean;
+  /** Display-only: translation shown under this line in bilingual mode. */
+  secondary?: string;
+}
+/** AI translation of the caption lines, keyed by each original line's text. */
+export interface CaptionTranslation {
+  language: string;
+  display: "original" | "translated" | "bilingual";
+  lines: Record<string, string>;
 }
 export interface CaptionStyle {
   enabled: boolean;
@@ -105,6 +120,7 @@ export interface EditDocument {
   captionTransforms?: Record<string, CaptionTransform>;
   /** Absent on drafts cached before the editor had B-roll. */
   broll?: BRollClip[];
+  captionTranslation?: CaptionTranslation | null;
 }
 export type TextLayer = "hook" | "captions";
 export interface TextTransform { x: number; y: number; scale: number }
@@ -152,17 +168,33 @@ export const DEFAULT_EFFECTS: Effects = {
 };
 export const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
+export const MIN_SPEED = 0.5, MAX_SPEED = 2, MAX_FADE = 2;
+export const speedOf = (segment: Segment) => segment.speed ?? 1;
+/** Seconds a segment lasts in the edit (output). */
+export const segmentLength = (segment: Segment) => (segment.end - segment.start) / speedOf(segment);
 export const editDuration = (doc: EditDocument) =>
-  doc.segments.reduce((total, s) => total + s.end - s.start, 0);
+  doc.segments.reduce((total, s) => total + segmentLength(s), 0);
+/** Speed or fades need the server renderer; the browser export has no time-stretch. */
+export const hasTimeEffects = (doc: EditDocument) =>
+  doc.segments.some(s => speedOf(s) !== 1 || !!s.fadeIn || !!s.fadeOut);
 /** Decode source-continuous splits together without changing the editable draft. */
 export function renderSegments(segments: Segment[]): Segment[] {
   const result: Segment[] = [];
   for (const segment of segments) {
     const previous = result.at(-1);
-    if (previous && Math.abs(previous.end - segment.start) < 1e-9) previous.end = segment.end;
+    // A speed change or a fade at the join keeps the split.
+    if (previous && Math.abs(previous.end - segment.start) < 1e-9 && speedOf(previous) === speedOf(segment) && !previous.fadeOut && !segment.fadeIn)
+      Object.assign(previous, { end: segment.end, fadeOut: segment.fadeOut });
     else result.push({ ...segment });
   }
   return result;
+}
+/** How much of the picture shows at an edit time (0 = black) under segment fades. */
+export function fadeVisibility(doc: EditDocument, time: number) {
+  const item = sequence(doc).find(i => time >= i.start && time < i.end);
+  if (!item) return 1;
+  const { fadeIn = 0, fadeOut = 0 } = item.segment;
+  return clamp(Math.min(fadeIn > 0 ? (time - item.start) / fadeIn : 1, fadeOut > 0 ? (item.end - time) / fadeOut : 1), 0, 1);
 }
 /** Hook titles are timed on the edited output, including their fade margins. */
 export function hookRange(doc: EditDocument) {
@@ -227,8 +259,8 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
       if (end > start && word.text.trim()) {
         const piece = {
           ...word,
-          start: cursor + start - segment.start,
-          end: cursor + end - segment.start,
+          start: cursor + (start - segment.start) / speedOf(segment),
+          end: cursor + (end - segment.start) / speedOf(segment),
         };
         const previous = continuous ? previousWords.get(word.id) : undefined;
         if (previous && Math.abs(previous.end - piece.start) < 1e-6) {
@@ -240,19 +272,22 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
         }
       }
     }
-    cursor += segment.end - segment.start;
+    cursor += segmentLength(segment);
     previousEnd = segment.end;
     previousWords = currentWords;
   }
   return result;
 }
-/** Fixed-size word groups, chunked exactly as the generation renderer does. */
+/**
+ * Caption lines exactly as the generation renderer cuts them: at most `count`
+ * words, and a new line after a pause, so a line never shows words spoken much later.
+ */
 export const CAPTION_MAX_GAP_SECONDS = 1.0;
 export function captionGroups(words: CaptionWord[], count: number) {
   const groups: CaptionWord[][] = [];
   for (const word of words) {
     const line = groups.at(-1);
-    if (!line || line.length >= count || word.start - line[line.length - 1].end > CAPTION_MAX_GAP_SECONDS)
+    if (!line || line.length >= count || word.breakBefore || word.start - line[line.length - 1].end > CAPTION_MAX_GAP_SECONDS)
       groups.push([word]);
     else line.push(word);
   }
@@ -262,7 +297,7 @@ export function captionGroups(words: CaptionWord[], count: number) {
 export function captionKey(doc: EditDocument, group: CaptionWord[]): string {
   let cursor = 0;
   for (const segment of renderSegments(doc.segments)) {
-    cursor += segment.end - segment.start;
+    cursor += segmentLength(segment);
     if (group[0].start < cursor - 1e-9) return JSON.stringify([segment.id, group[0].id]);
   }
   return JSON.stringify([doc.segments.at(-1)?.id, group[0].id]);
@@ -273,6 +308,76 @@ export function captionTransform(doc: EditDocument, group: CaptionWord[]): Capti
 export function captionAt(doc: EditDocument, time: number) {
   return captionGroups(mappedWords(doc), doc.captions.wordsPerLine)
     .find(words => time >= words[0].start && time < words[words.length - 1].end);
+}
+
+export const captionLineText = (group: CaptionWord[]) => group.map(word => word.text).join(" ");
+
+/**
+ * The words captions draw. A translated line spreads its own words evenly over
+ * the original line's time; bilingual mode keeps the original words and hangs
+ * the translation off the line's first word. Mirrors the server's display_words.
+ */
+export function displayWords(doc: EditDocument): CaptionWord[] {
+  const words = mappedWords(doc), translation = doc.captionTranslation;
+  if (!translation || translation.display === "original") return words;
+  return captionGroups(words, doc.captions.wordsPerLine).flatMap(group => {
+    const translated = translation.lines[captionLineText(group)]?.trim().replace(/\s+/g, " ");
+    if (!translated) return group;
+    if (translation.display === "bilingual") return [{ ...group[0], secondary: translated }, ...group.slice(1)];
+    const tokens = translated.split(" "), start = group[0].start, step = (group[group.length - 1].end - start) / tokens.length;
+    // The first token keeps the line's ID, so its placement override still applies.
+    return tokens.map((text, n) => ({
+      id: n ? `${group[0].id}~${n}` : group[0].id,
+      start: start + n * step,
+      end: start + (n + 1) * step,
+      text: text.slice(0, 120),
+      highlight: false,
+      breakBefore: n === 0,
+    }));
+  });
+}
+export const displayGroups = (doc: EditDocument) => captionGroups(displayWords(doc), doc.captions.wordsPerLine);
+export function displayCaptionAt(doc: EditDocument, time: number) {
+  return displayGroups(doc).find(words => time >= words[0].start && time < words[words.length - 1].end);
+}
+
+/**
+ * Drag a caption line on the timeline: "move" shifts it, "start"/"end" stretch
+ * it from the other edge, scaling its words' timing. It stays between its
+ * neighbours; `delta` is in edit seconds and the words keep source times.
+ */
+export function retimeCaptionGroup(
+  doc: EditDocument, firstId: string, firstStart: number,
+  mode: "move" | "start" | "end", delta: number, duration: number,
+): EditDocument {
+  const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
+  const index = groups.findIndex(g => g[0].id === firstId && Math.abs(g[0].start - firstStart) < 1e-6);
+  if (index < 0) return doc;
+  const group = groups[index];
+  const lower = index > 0 ? groups[index - 1][groups[index - 1].length - 1].end : 0;
+  const upper = index + 1 < groups.length ? groups[index + 1][0].start : editDuration(doc);
+  const from = group[0].start, to = group[group.length - 1].end, minimum = 0.05 * group.length;
+  let map: (time: number) => number;
+  if (mode === "move") {
+    const shift = clamp(delta, lower - from, upper - to);
+    map = time => time + shift;
+  } else if (mode === "start") {
+    const start = clamp(from + delta, lower, to - minimum);
+    map = time => start + (time - from) * (to - start) / (to - from);
+  } else {
+    const end = clamp(to + delta, from + minimum, upper);
+    map = time => from + (time - from) * (end - from) / (to - from);
+  }
+  const timing = new Map<string, { start: number; end: number }>();
+  for (const word of group) {
+    if (timing.has(word.id)) continue;
+    const start = clamp(sourceAtTrackTime(doc, map(word.start), "start").source, 0, duration - 0.01);
+    let end = sourceAtTrackTime(doc, map(word.end), "end").source;
+    // A word pushed across a cut keeps its length from its new start.
+    if (end <= start) end = start + (map(word.end) - map(word.start)) * speedOf(doc.segments[locate(doc, map(word.start)).index]);
+    timing.set(word.id, { start, end: clamp(end, start + 0.01, duration) });
+  }
+  return remapCaptionTransforms(doc, { ...doc, words: doc.words.map(word => timing.has(word.id) ? { ...word, ...timing.get(word.id)! } : word) });
 }
 
 /** Keep local placement with the same spoken phrase when its text/IDs change. */
@@ -306,12 +411,12 @@ export function outputTime(
   segmentIndex: number,
   sourceTime: number,
 ) {
+  const segment = doc.segments[segmentIndex];
   return (
     doc.segments
       .slice(0, segmentIndex)
-      .reduce((sum, s) => sum + s.end - s.start, 0) +
-    sourceTime -
-    doc.segments[segmentIndex].start
+      .reduce((sum, s) => sum + segmentLength(s), 0) +
+    (sourceTime - segment.start) / speedOf(segment)
   );
 }
 export function splitSegment(
@@ -530,7 +635,7 @@ function sourceAtTrackTime(doc: EditDocument, time: number, edge: "start" | "end
   let first = i, last = i;
   while (first > 0 && Math.abs(items[first - 1].segment.end - items[first].segment.start) < 1e-6) first--;
   while (last + 1 < items.length && Math.abs(items[last].segment.end - items[last + 1].segment.start) < 1e-6) last++;
-  return { source: item.segment.start + at - item.start, segment: { ...item.segment, start: items[first].segment.start, end: items[last].segment.end } };
+  return { source: item.segment.start + (at - item.start) * speedOf(item.segment), segment: { ...item.segment, start: items[first].segment.start, end: items[last].segment.end } };
 }
 
 /** Timeline gestures use edit seconds; persisted B-roll stays anchored to source footage. */
@@ -576,15 +681,15 @@ export function mappedBroll(doc: EditDocument) {
         pieces.push({
           segmentId: segment.id,
           clip,
-          start: cursor + start - segment.start,
-          end: cursor + end - segment.start,
+          start: cursor + (start - segment.start) / speedOf(segment),
+          end: cursor + (end - segment.start) / speedOf(segment),
           offset: clip.offset + start - clip.start,
           fadeIn: clip.fadeIn !== false && start - clip.start < 0.02,
           fadeOut: clip.fadeOut !== false && clip.end - end < 0.02,
           fadeDuration: brollFadeDuration(clip),
         });
     }
-    cursor += segment.end - segment.start;
+    cursor += segmentLength(segment);
   }
   return pieces;
 }
@@ -594,7 +699,7 @@ export function sequence(doc: EditDocument) {
   let cursor = 0;
   return doc.segments.map((segment, index) => {
     const start = cursor;
-    cursor += segment.end - segment.start;
+    cursor += segmentLength(segment);
     return { segment, index, start, end: cursor };
   });
 }
@@ -605,5 +710,5 @@ export function locate(doc: EditDocument, time: number) {
   const total = items.length ? items[items.length - 1].end : 0;
   const at = clamp(time, 0, Math.max(0, total - 0.001));
   const item = items.find((i) => at >= i.start && at < i.end) ?? items[items.length - 1];
-  return { index: item.index, source: item.segment.start + at - item.start };
+  return { index: item.index, source: item.segment.start + (at - item.start) * speedOf(item.segment) };
 }

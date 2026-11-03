@@ -16,10 +16,23 @@ from ..editor_document import (
     editor_dir,
     editor_lock,
     render_document,
+    segment_length,
 )
 from ..utils.async_helpers import run_in_thread
 from ..media_storage import MediaStorage, STORAGE_ERRORS, media_work
 from ..stream_source import download_stream_sections
+
+
+def segment_fades(segment, stream: str) -> str:
+    """A combined clip bakes its source draft's segment fades in, as the export does."""
+    fade = "fade" if stream == "v" else "afade"
+    length = segment_length(segment)
+    parts = []
+    if segment.fadeIn:
+        parts.append(f",{fade}=t=in:st=0:d={segment.fadeIn}")
+    if segment.fadeOut:
+        parts.append(f",{fade}=t=out:st={max(0.0, length - segment.fadeOut)}:d={segment.fadeOut}")
+    return "".join(parts)
 
 
 async def cap_export_for_plan(task_id: str, path: Path) -> None:
@@ -767,15 +780,15 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
             for j, segment in enumerate(document.segments):
                 key = f"{i}_{j}"
                 filters.append(
-                    f"[{i}:v]trim=start={segment.start}:end={segment.end},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v{key}]"
+                    f"[{i}:v]trim=start={segment.start}:end={segment.end},setpts=(PTS-STARTPTS)/{segment.speed},scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30{segment_fades(segment, 'v')}[v{key}]"
                 )
                 if entry["state"]["hasAudio"]:
                     filters.append(
-                        f"[{i}:a]atrim=start={segment.start}:end={segment.end},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a{key}]"
+                        f"[{i}:a]atrim=start={segment.start}:end={segment.end},asetpts=PTS-STARTPTS{f',atempo={segment.speed}' if segment.speed != 1 else ''},aresample=48000,aformat=channel_layouts=stereo{segment_fades(segment, 'a')}[a{key}]"
                     )
                 else:
                     filters.append(
-                        f"anullsrc=r=48000:cl=stereo,atrim=duration={segment.end - segment.start}[a{key}]"
+                        f"anullsrc=r=48000:cl=stereo,atrim=duration={segment_length(segment)}[a{key}]"
                     )
                 joins += [f"[v{key}][a{key}]"]
                 sliced, offsets = slice_source_timeline(entry["ranges"], segment.start, segment.end, entry.get("source_offsets", [])) if entry.get("source_offsets") else ([], [])
@@ -787,7 +800,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                         offsets.append(offset); offset += b - a
                 ranges += sliced
                 combined_offsets += [cursor + offset for offset in offsets]
-                cursor += segment.end - segment.start
+                cursor += segment_length(segment)
         filters.append("".join(joins) + f"concat=n={len(joins)}:v=1:a=1[v][a]")
         initial = {
             **entries[0]["document"],

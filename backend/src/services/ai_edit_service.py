@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..config import get_config
-from ..editor_document import EditDocument, TIME_EPSILON
+from ..editor_document import EditDocument, TIME_EPSILON, edit_duration
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +202,7 @@ def _fmt(seconds: float) -> str:
 def build_context(document: EditDocument, duration: float, playhead: float | None, instruction: str) -> str:
     from ..caption_templates import CAPTION_TEMPLATES, get_template
 
-    total = sum(s.end - s.start for s in document.segments)
+    total = edit_duration(document)
     lines = [
         f"Clip: {_fmt(duration)} s of source, edited length {_fmt(total)} s.",
     ]
@@ -705,7 +705,7 @@ async def ai_edit_job(ctx: dict, job_id: str) -> None:
                 "notes": notes,
                 "document": result.model_dump(),
                 "changed": changed,
-                "length": round(sum(s.end - s.start for s in result.segments), 2),
+                "length": round(edit_duration(result), 2),
             }
         )
         logger.info("AI edit %s done in %.1fs (%d notes)", job_id, time.monotonic() - started, len(notes))

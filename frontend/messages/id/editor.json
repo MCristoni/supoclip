@@ -99,7 +99,25 @@
     "wordStart": "Awal kata {n}",
     "wordEnd": "Akhir kata {n}",
     "newWord": "Baru",
-    "addWord": "Tambah kata di playhead"
+    "addWord": "Tambah kata di playhead",
+    "translateTitle": "Terjemahan AI",
+    "translateDescription": "Terjemahkan teks dengan model lokal. Setiap baris bisa diperbaiki di bawah.",
+    "translateLanguage": "Bahasa terjemahan",
+    "translate": "Terjemahkan",
+    "translateMissing": "Terjemahkan {count} baris baru",
+    "translating": "Menerjemahkan…",
+    "translated": "{count} baris diterjemahkan",
+    "translateFailed": "Teks tidak dapat diterjemahkan",
+    "translateDisplay": "Teks yang ditampilkan",
+    "display": {
+      "original": "Asli",
+      "translated": "Terjemahan",
+      "bilingual": "Keduanya"
+    },
+    "translateLines": "Baris terjemahan",
+    "translationOf": "Terjemahan dari “{text}”",
+    "translationPlaceholder": "Belum ada terjemahan",
+    "translateRemove": "Hapus terjemahan"
   },
   "framing": {
     "title": "Framing",
@@ -205,7 +223,17 @@
       "unmute": "Bunyikan"
     },
     "hookStart": "Awal judul, detik",
-    "hookEnd": "Akhir judul, detik"
+    "hookEnd": "Akhir judul, detik",
+    "speed": "Kecepatan segmen",
+    "fadeIn": "Masuk",
+    "fadeOut": "Keluar",
+    "fadeInLabel": "Muncul dari hitam",
+    "fadeOutLabel": "Memudar ke hitam",
+    "noFade": "Tidak ada",
+    "addTransition": "Memudar ke segmen berikutnya",
+    "removeTransition": "Hapus pudar ke segmen berikutnya",
+    "captionStart": "Awal “{text}”",
+    "captionEnd": "Akhir “{text}”"
   },
   "export": {
     "exported": "Video diekspor",
@@ -228,7 +256,8 @@
     "browser": {
       "background": "Pakai ekspor latar belakang",
       "mp4": "MP4 · biarkan editor ini terbuka",
-      "opus": "MP4 · audio Opus"
+      "opus": "MP4 · audio Opus",
+      "timeEffects": "Perubahan kecepatan dan efek pudar hanya dirender di latar belakang."
     },
     "title": "Siap untuk feed",
     "description": "Ekspor edit saat ini. Ekspor latar belakang tetap berjalan saat kamu pergi.",

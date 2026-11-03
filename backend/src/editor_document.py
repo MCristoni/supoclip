@@ -23,6 +23,9 @@ BROLL_MIN_SECONDS = 0.2
 BROLL_CONTINUATION_MIN_SECONDS = 0.04
 BROLL_FADE_SECONDS = 0.25
 TIME_EPSILON = 1e-9
+MIN_SPEED, MAX_SPEED, MAX_FADE = 0.5, 2.0, 2.0
+# Bilingual translations, relative to the caption size; the editor uses the same factor.
+SECONDARY_SCALE = 0.72
 
 
 class Model(BaseModel):
@@ -33,12 +36,24 @@ class Segment(Model):
     id: str = Field(min_length=1, max_length=100)
     start: float = Field(ge=0)
     end: float = Field(gt=0)
+    # Playback speed; the segment lasts (end - start) / speed in the edit.
+    speed: float = Field(default=1, ge=MIN_SPEED, le=MAX_SPEED)
+    # Fade from and to black, in edit seconds.
+    fadeIn: float = Field(default=0, ge=0, le=MAX_FADE)
+    fadeOut: float = Field(default=0, ge=0, le=MAX_FADE)
 
     @model_validator(mode="after")
     def ordered(self):
         if self.end - self.start < 0.04 - TIME_EPSILON:
             raise ValueError("Each segment must be at least one frame long")
+        if self.fadeIn + self.fadeOut > segment_length(self) + 0.01:
+            raise ValueError("A segment's fades cannot outlast it")
         return self
+
+
+def segment_length(segment: "Segment") -> float:
+    """Seconds a segment lasts in the edit (output)."""
+    return (segment.end - segment.start) / segment.speed
 
 
 class Word(Model):
@@ -156,6 +171,16 @@ class CaptionTransform(TextTransform):
     size: float | None = Field(default=None, ge=5, le=528)
 
 
+class CaptionTranslation(Model):
+    """AI translation of the caption lines, keyed by each original line's text."""
+
+    language: str = Field(min_length=1, max_length=60)
+    display: Literal["original", "translated", "bilingual"] = "translated"
+    lines: dict[Annotated[str, Field(max_length=1000)], Annotated[str, Field(max_length=1000)]] = Field(
+        default_factory=dict, max_length=2000
+    )
+
+
 class EditDocument(Model):
     version: Literal[1] = 1
     segments: list[Segment] = Field(min_length=1, max_length=100)
@@ -171,6 +196,7 @@ class EditDocument(Model):
     textTransforms: dict[Literal["hook", "captions"], TextTransform] = Field(default_factory=dict)
     captionTransforms: dict[Annotated[str, Field(max_length=300)], CaptionTransform] = Field(default_factory=dict, max_length=5000)
     broll: list[BRollClip] = Field(default_factory=list, max_length=60)
+    captionTranslation: CaptionTranslation | None = None
 
     def validate_duration(self, duration: float):
         if any(s.end > duration + 0.05 for s in self.segments):
@@ -259,8 +285,8 @@ def mapped_words(document: EditDocument):
             if end > start and word.text.strip():
                 piece = {
                     **word.model_dump(),
-                    "start": cursor + start - segment.start,
-                    "end": cursor + end - segment.start,
+                    "start": cursor + (start - segment.start) / segment.speed,
+                    "end": cursor + (end - segment.start) / segment.speed,
                 }
                 previous = previous_words.get(word.id) if continuous else None
                 if previous is not None and abs(previous["end"] - piece["start"]) < 1e-6:
@@ -269,17 +295,74 @@ def mapped_words(document: EditDocument):
                 else:
                     result.append(piece)
                     current_words[word.id] = piece
-        cursor += segment.end - segment.start
+        cursor += segment_length(segment)
         previous_end = segment.end
         previous_words = current_words
     return result
 
 
+def caption_line_text(group: list[dict]) -> str:
+    return " ".join(word["text"] for word in group)
+
+
+def display_words(document: EditDocument) -> list[dict]:
+    """The words captions draw, mirroring the editor's displayWords.
+
+    A translated line spreads its own words evenly over the original line's time;
+    bilingual mode keeps the original words and hangs the translation off the
+    line's first word as ``secondary``.
+    """
+    from .media.captions import caption_line_starts
+
+    words = mapped_words(document)
+    translation = document.captionTranslation
+    if translation is None or translation.display == "original":
+        return words
+    starts = caption_line_starts(words, document.captions.wordsPerLine)
+    result = []
+    for line, index in enumerate(starts):
+        group = words[index:starts[line + 1] if line + 1 < len(starts) else len(words)]
+        translated = " ".join(translation.lines.get(caption_line_text(group), "").split())
+        if not translated:
+            result.extend(group)
+        elif translation.display == "bilingual":
+            result.extend([{**group[0], "secondary": translated}, *group[1:]])
+        else:
+            tokens = translated.split(" ")
+            start = group[0]["start"]
+            step = (group[-1]["end"] - start) / len(tokens)
+            # The first token keeps the line's ID, so its placement override still applies.
+            result.extend(
+                {
+                    "id": group[0]["id"] if n == 0 else f"{group[0]['id']}~{n}",
+                    "start": start + n * step,
+                    "end": start + (n + 1) * step,
+                    "text": text[:120],
+                    "highlight": False,
+                    "break_before": n == 0,
+                }
+                for n, text in enumerate(tokens)
+            )
+    return result
+
+
+def edit_duration(document: EditDocument) -> float:
+    return sum(segment_length(s) for s in document.segments)
+
+
 def continuous_segments(segments: list[Segment]) -> list[Segment]:
+    """Join splits without a source-time jump; a speed change or a fade keeps the split."""
     result = []
     for segment in segments:
-        if result and abs(result[-1].end - segment.start) < TIME_EPSILON:
-            result[-1] = result[-1].model_copy(update={"end": segment.end})
+        previous = result[-1] if result else None
+        if (
+            previous is not None
+            and abs(previous.end - segment.start) < TIME_EPSILON
+            and previous.speed == segment.speed
+            and not previous.fadeOut
+            and not segment.fadeIn
+        ):
+            result[-1] = previous.model_copy(update={"end": segment.end, "fadeOut": segment.fadeOut})
         else:
             result.append(segment)
     return result
@@ -289,7 +372,7 @@ def caption_key(document: EditDocument, words: list[dict]) -> str:
     cursor = 0.0
     segment = document.segments[-1]
     for segment in continuous_segments(document.segments):
-        cursor += segment.end - segment.start
+        cursor += segment_length(segment)
         if words[0]["start"] < cursor - TIME_EPSILON:
             break
     return json.dumps([segment.id, words[0]["id"]], separators=(",", ":"), ensure_ascii=False)
@@ -314,15 +397,16 @@ def mapped_broll(document: EditDocument) -> list[dict]:
                         "id": clip.id,
                         "footage": clip.footage,
                         "query": clip.query,
-                        "start": cursor + start - segment.start,
-                        "duration": end - start,
+                        # Footage plays at normal speed over a sped-up or slowed segment.
+                        "start": cursor + (start - segment.start) / segment.speed,
+                        "duration": (end - start) / segment.speed,
                         "offset": clip.offset + start - clip.start,
                         "fade_in": clip.fadeIn and start - clip.start < 0.02,
                         "fade_out": clip.fadeOut and clip.end - end < 0.02,
                         "fade_duration": clip.fadeDuration or min(BROLL_FADE_SECONDS, (clip.end - clip.start) / 3),
                     }
                 )
-        cursor += segment.end - segment.start
+        cursor += segment_length(segment)
     return pieces
 
 
@@ -358,7 +442,7 @@ def write_ass(path: Path, document: EditDocument, width: int, height: int):
     from .media.captions import build_assemblyai_ass_subtitles
 
     style = document.captions
-    words = mapped_words(document) if style.enabled else []
+    words = display_words(document) if style.enabled else []
     caption_transform = document.textTransforms.get("captions", TextTransform())
     hook_transform = document.textTransforms.get("hook", TextTransform())
     original_font_px = max(1, round(style.size * width / 1080))
@@ -377,7 +461,7 @@ def write_ass(path: Path, document: EditDocument, width: int, height: int):
     written = build_assemblyai_ass_subtitles(
         path,
         0,
-        sum(s.end - s.start for s in document.segments),
+        edit_duration(document),
         width,
         height,
         path,
@@ -517,14 +601,24 @@ def render_document(
     audio = bool(probe.stdout.strip())
     filters, joins = [], []
     for index, segment in enumerate(document.segments):
-        filters.append(
-            f"[0:v]trim=start={segment.start}:end={segment.end},setpts=PTS-STARTPTS[v{index}]"
-        )
+        length = segment_length(segment)
+        video = f"[0:v]trim=start={segment.start}:end={segment.end},setpts=(PTS-STARTPTS)/{segment.speed}"
+        if segment.fadeIn:
+            video += f",fade=t=in:st=0:d={segment.fadeIn}"
+        if segment.fadeOut:
+            video += f",fade=t=out:st={max(0.0, length - segment.fadeOut)}:d={segment.fadeOut}"
+        filters.append(f"{video}[v{index}]")
         joins.append(f"[v{index}]")
         if audio:
-            filters.append(
-                f"[0:a]atrim=start={segment.start}:end={segment.end},asetpts=PTS-STARTPTS[a{index}]"
-            )
+            sound = f"[0:a]atrim=start={segment.start}:end={segment.end},asetpts=PTS-STARTPTS"
+            if segment.speed != 1:
+                # atempo keeps the pitch; 0.5–2 is within one filter's range.
+                sound += f",atempo={segment.speed}"
+            if segment.fadeIn:
+                sound += f",afade=t=in:st=0:d={segment.fadeIn}"
+            if segment.fadeOut:
+                sound += f",afade=t=out:st={max(0.0, length - segment.fadeOut)}:d={segment.fadeOut}"
+            filters.append(f"{sound}[a{index}]")
             joins.append(f"[a{index}]")
     filters.append(
         "".join(joins)
@@ -535,7 +629,7 @@ def render_document(
     write_ass(ass, document, width, height)
     fonts = ass_fonts_dir(document.captions.font)
     subtitles = f"ass={_escape_filter_path(ass)}:fontsdir={_escape_filter_path(fonts or Path('fonts'))}"
-    total = sum(s.end - s.start for s in document.segments)
+    total = edit_duration(document)
     overlays = normalize_broll_overlays(
         [
             {**piece, "path": broll_files[piece["footage"].key]}
@@ -596,7 +690,7 @@ def render_document(
     ]
     try:
         run_render(
-            command, directory, job_id, sum(s.end - s.start for s in document.segments)
+            command, directory, job_id, edit_duration(document)
         )
         if (directory / f"cancel-{job_id}").exists():
             raise InterruptedError("Export cancelled")

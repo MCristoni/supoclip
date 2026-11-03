@@ -99,7 +99,25 @@
     "wordStart": "Inicio de la palabra {n}",
     "wordEnd": "Fin de la palabra {n}",
     "newWord": "Nueva",
-    "addWord": "Agregar palabra en el cursor"
+    "addWord": "Agregar palabra en el cursor",
+    "translateTitle": "Traducción con IA",
+    "translateDescription": "Traduce los subtítulos con el modelo local. Puedes corregir cada línea abajo.",
+    "translateLanguage": "Idioma de la traducción",
+    "translate": "Traducir",
+    "translateMissing": "Traducir {count} líneas nuevas",
+    "translating": "Traduciendo…",
+    "translated": "{count} líneas traducidas",
+    "translateFailed": "No se pudieron traducir los subtítulos",
+    "translateDisplay": "Subtítulos visibles",
+    "display": {
+      "original": "Original",
+      "translated": "Traducidos",
+      "bilingual": "Ambos"
+    },
+    "translateLines": "Líneas traducidas",
+    "translationOf": "Traducción de “{text}”",
+    "translationPlaceholder": "Sin traducción todavía",
+    "translateRemove": "Quitar traducción"
   },
   "framing": {
     "title": "Encuadre",
@@ -205,7 +223,17 @@
       "unmute": "Activar sonido"
     },
     "hookStart": "Inicio del título, segundos",
-    "hookEnd": "Fin del título, segundos"
+    "hookEnd": "Fin del título, segundos",
+    "speed": "Velocidad del segmento",
+    "fadeIn": "Entrada",
+    "fadeOut": "Salida",
+    "fadeInLabel": "Fundido de entrada desde negro",
+    "fadeOutLabel": "Fundido de salida a negro",
+    "noFade": "No",
+    "addTransition": "Fundido al siguiente segmento",
+    "removeTransition": "Quitar el fundido al siguiente segmento",
+    "captionStart": "Inicio de “{text}”",
+    "captionEnd": "Fin de “{text}”"
   },
   "export": {
     "exported": "Video exportado",
@@ -228,7 +256,8 @@
     "browser": {
       "background": "Usa la exportación en segundo plano",
       "mp4": "MP4 · mantén abierto este editor",
-      "opus": "MP4 · audio Opus"
+      "opus": "MP4 · audio Opus",
+      "timeEffects": "Los cambios de velocidad y los fundidos solo se renderizan en segundo plano."
     },
     "title": "Listo para el feed",
     "description": "Exporta tu edición actual. Las exportaciones en segundo plano siguen aunque te vayas.",
